@@ -1,0 +1,109 @@
+{
+  "name": "dsh-cloud-voice",
+  "version": "0.1.0",
+  "description": "Hands-free cloud voice conversations for DeepSeek Harness: configurable STT/TTS providers, auto-send, sentence TTS and voice barge-in. | DeepSeek Harness 云语音对话插件：自定义云端 STT/TTS 服务商，自动发送、逐句朗读、开口打断。",
+  "license": "MIT",
+  "author": {
+    "name": "WilShi",
+    "url": "https://github.com/WilShi"
+  },
+  "homepage": "https://github.com/WilShi/dsh-cloud-voice#readme",
+  "bugs": {
+    "url": "https://github.com/WilShi/dsh-cloud-voice/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WilShi/dsh-cloud-voice.git"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "prepack": "node build.mjs"
+  },
+  "engines": {
+    "node": ">=22.18.0",
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "deepseek-harness",
+    "voice",
+    "voice-chat",
+    "speech-to-text",
+    "stt",
+    "asr",
+    "text-to-speech",
+    "tts",
+    "cloud-voice",
+    "openai-compatible",
+    "barge-in",
+    "hands-free",
+    "语音",
+    "语音对话",
+    "语音识别",
+    "语音合成",
+    "云端语音",
+    "openai",
+    "siliconflow",
+    "groq",
+    "openrouter",
+    "fish-audio",
+    "elevenlabs",
+    "minimax",
+    "xiaomi-mimo"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-cordis-client-runner",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

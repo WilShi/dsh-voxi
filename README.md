@@ -1,0 +1,142 @@
+# dsh-cloud-voice
+
+Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your agent hands-free: click the microphone once, speak naturally, let your words send automatically, hear replies sentence by sentence, and interrupt by speaking while the assistant is thinking, working or reading.
+
+[中文](README.zh.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
+
+> Independent community plugin, not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes and API-level tests verified; live UI rendering was not screenshot-verified in the build environment).
+
+## Why this plugin
+
+- **Both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) are ordinary cloud API calls to the providers you configure. There is no bundled STT or TTS model and no vendor lock-in.
+- **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
+- **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays can stop playback and cancel the running turn.
+- **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
+- **Keys stay on the host.** API keys are stored only in `~/.dsh/cloud-voice/settings.json` (owner-only permissions), never returned to the browser. All HTTP/SSE routes use DSH's authenticated WebServer routes (default `required` policy).
+
+## Requirements
+
+- DeepSeek Harness `0.4.0-rc.1` or later in the `0.4.x` line (Web UI or Desktop on macOS; other platforms not yet verified).
+- Node.js 22+ on the DSH host.
+- A microphone and a Chromium-based browser context with Web Audio / `getUserMedia` / `EventSource` (the shipped DSH Desktop and Web UI qualify).
+- At least one **OpenAI-compatible** cloud provider for STT and/or TTS. You can also point the plugin at your own gateway that implements the same routes.
+
+## Install
+
+### From npm (recommended)
+
+After publishing: in DSH open **Plugins → Add plugin**, enter `dsh-cloud-voice`, install and enable it. Or use the CLI:
+
+```sh
+dsh plugin --profile desktop add dsh-cloud-voice@latest
+```
+
+Replace `desktop` with your profile name (`web` for `dsh web`), then restart DSH.
+
+### From GitHub
+
+Add the repository in **Plugins → Add plugin**:
+
+```text
+https://github.com/WilShi/dsh-cloud-voice
+```
+
+### From a local checkout
+
+```sh
+git clone https://github.com/WilShi/dsh-cloud-voice.git
+cd dsh-cloud-voice && npm install && npm run build
+dsh plugin --profile desktop add "$(pwd)"
+```
+
+## Setup
+
+1. Open **Settings → 云语音 (Cloud voice)**.
+2. Add a provider preset (for example OpenAI, SiliconFlow or Groq) or a **Custom provider**.
+3. Fill in the endpoint, model, voice and API key. Leave the key blank when saving again to keep the stored key; tick **Clear saved API key** to remove it.
+4. Pick the default **STT** and **TTS** providers and click **Save settings**. Use **Preview saved TTS** to check the saved TTS configuration.
+5. Open any conversation. A microphone button appears to the right of the composer. Click it, allow microphone access, and talk. Click it again (or press `Esc`) to leave voice mode.
+
+Provider changes apply to the next request. Conversation-behavior changes (VAD timings, interrupt mode, barge-in mode, wake word) are read when you enter voice mode, so re-enter voice mode after changing them.
+
+## Providers
+
+The built-in adapter speaks the OpenAI Audio API contract. Every provider is configured with a Base URL, optional path, model, optional voice, optional API key header/prefix, and an optional TTS response format (`mp3`, `wav`, `opus`, `aac`, `flac`). Built-in presets fill in the non-secret fields for you:
+
+| Preset | Protocol | STT | TTS |
+|---|---|---|---|
+| OpenAI | `openai` | `gpt-4o-mini-transcribe` | `gpt-4o-mini-tts` (retires 2027-01-06 per OpenAI's announcement) |
+| SiliconFlow 硅基流动 | `openai` | `FunAudioLLM/SenseVoiceSmall` | `FunAudioLLM/CosyVoice2-0.5B` |
+| Groq | `openai` | `whisper-large-v3-turbo` | `canopylabs/orpheus-v1-english` (English/Arabic, WAV, ≤200 chars) |
+| OpenRouter | `openai` | `elevenlabs/scribe-v3` | `elevenlabs/eleven-v4` |
+| Fish Audio | `openai` (compat layer) | `fish-audio/transcribe-2-pro` | `fish-audio/s3-pro` |
+| Xiaomi MiMo 小米 MiMo | `xiaomi-chat-audio` | `mimo-v2.5-asr` | `mimo-v2.5-tts` |
+| MiniMax | `minimax` | `asr-1.0` | `speech-2.8-hd` |
+| ElevenLabs | `elevenlabs` | `scribe_v3` | `eleven_v4` |
+
+See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and how to use other cloud vendors.
+
+### OpenAI-compatible contract
+
+**STT** — `POST {baseUrl}{path}` (default path `/audio/transcriptions`), `multipart/form-data` with:
+
+- `file` (16 kHz mono 16-bit WAV recording), `model`, optional `language`, optional `prompt`;
+- header `Authorization: Bearer <apiKey>` by default (configurable via **Advanced**).
+- Response: JSON with `text` (a plain-text body is also accepted).
+
+**TTS** — `POST {baseUrl}{path}` (default path `/audio/speech`), JSON with `model`, `input`, optional `voice`, `response_format`, `speed`, `instructions`; optional extra JSON fields can be added via the settings file (`extraBody`). Response: audio bytes with an `audio/*` content type.
+
+## Conversation behavior
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Auto-send after speech | on | Send the finalized transcript automatically. When off, the transcript is inserted into the composer for editing. |
+| Read replies aloud | on | Read the active voice session's reply with TTS. When off, voice mode is dictation only. |
+| Silence cutoff | 1000 ms | Trailing silence that ends an utterance. |
+| Min speech / Max utterance | 260 ms / 30000 ms | Short noise is dropped; a very long utterance is cut at the limit. |
+| Interrupt mode while busy | `steer` | `steer`: inject into the running turn; `cancel`: cancel the turn then send; `queue`: wait for the turn to end. |
+| Barge-in mode | `auto` | `auto`: speaking during playback interrupts (uses browser echo cancellation; headphones recommended); `manual`: use the **Stop speaking** button or `Esc`; `off`: ignore the microphone during playback. |
+| Spoken stop commands | on | Saying `停止朗读` / `stop reading` stops playback; `停止任务` / `停止` / `stop` / `cancel` cancels the running turn. |
+| Live captions | off | While you speak, periodically send the growing recording to STT to show partial text. Each partial is an extra billed STT request. |
+| Wake word | empty | If set, only transcripts starting with the wake phrase are processed. This is text-prefix matching after cloud transcription, not a local wake-word engine; idle audio is still sent to your STT provider. |
+| Recognition language | `zh` | Sent as the STT `language` field when not `auto`. |
+
+## Using voice mode
+
+- **Talk:** click the microphone button to the right of the composer. The status bar shows *Listening… / Hearing you… / Transcribing… / Thinking… / Speaking…*. Speak; a pause ends the utterance; the transcript is sent automatically.
+- **Interrupt by voice:** while the assistant is reading, start speaking (`auto` barge-in) to stop playback and cancel a still-running turn. The sentence you spoke is then transcribed and sent as the next instruction. With speakers, use `manual` mode and the **Stop speaking** button or `Esc`.
+- **Interrupt while working:** while the assistant is thinking or running tools, speak a new instruction. It is handled according to **Interrupt mode while busy**; `steer` is injected at the next step and does not abort an in-flight tool call.
+- **Stop:** click the microphone again, click **End voice**, or press `Esc` when not speaking. **Stop task** cancels the active turn; **Stop speaking** only stops audio.
+- **Wake word:** with a wake word configured, say it together with your command (e.g. “小云，打开计算器”). The prefix is stripped before sending.
+
+## Privacy and security
+
+- Microphone audio is captured in the browser and sent to the DSH host, which forwards it only to the configured STT provider. Reply text of the active voice session is sent only to the configured TTS provider.
+- API keys are stored in `$DSH_HOME/cloud-voice/settings.json` with `0600` permissions on the host. `GET /cloud-voice/config` and `/settings` return only `hasKey` flags, never keys.
+- Routes registered under `/cloud-voice` use the DSH WebServer's default authenticated route policy; POST routes also reject cross-origin `Origin` headers. The plugin adds no telemetry.
+- Audio is held in memory; the plugin does not write recordings or transcripts to disk. Live captions are optional and off by default.
+
+## Known limitations
+
+- Cloud STT is endpoint-based (one request per utterance); only the optional live-caption mode issues repeated partial requests. First-audio latency depends on your provider.
+- Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
+- `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
+- Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.
+- Alibaba Cloud Model Studio (DashScope Qwen-Audio) and Volcengine Doubao Speech use their own native audio protocols; dedicated adapters for them are not included yet. Use an OpenAI-compatible gateway or another preset for now (see [provider notes](docs/PROVIDERS.md)).
+- Only the active voice session is read aloud. Other sessions, subagents and internal title/compaction streams are untouched.
+- Visual rendering in the live DSH UI was checked against the 0.4 API sources but not with an interactive browser session in this environment; see the verification notes in the repository history. Other platforms (Windows/Linux) and older DSH versions are untested.
+
+## Development
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+`lib/index.js` (host) and `lib/client.js` (browser module) are committed build artifacts and are what npm packages. Do not edit them by hand.
+
+## License
+
+MIT © 2026 WilShi

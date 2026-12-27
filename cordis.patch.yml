@@ -1,0 +1,4 @@
+# dsh-cloud-voice bundle: cloud STT/TTS voice chat host + client.
+- insert:
+    - id: cloud-voice
+      name: dsh-cloud-voice

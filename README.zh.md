@@ -1,0 +1,142 @@
+# dsh-cloud-voice
+
+给你自己的云端语音服务商接上 DeepSeek Harness（DSH），像豆包一样免手对话：点一下麦克风开始说，停顿自动发送，回复逐句朗读；助手思考、执行或朗读时，你可以直接开口打断或插话。
+
+[English](README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
+
+> 独立社区插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由与 API 级测试已验证；构建环境未能做界面截图验证）。
+
+## 为什么用它
+
+- **STT / TTS 都换成你自己的云服务**：语音识别与语音合成都调用你配置的服务商 API，不内置任何本地语音模型，也不锁定厂商。
+- **免手连续对话**：常开麦克风 + 能量 VAD 断句，停顿后自动发送，可选唤醒词。
+- **可被打断的朗读**：宿主只旁路观察当前语音会话的最终回复文本流，按句切分并调用你的 TTS，音频经 SSE 流到浏览器按句播放；朗读时开口可停止播放并取消仍在运行的任务。
+- **执行中也能插话**：助手忙时说出新指令，可按设置以 `steer`（注入当前回合）、`cancel`（取消任务再发送）或 `queue`（等当前回合结束）方式送达。
+- **密钥只留在宿主**：API Key 存在 `~/.dsh/cloud-voice/settings.json`（仅当前用户可读写），不会回传浏览器；所有 `/cloud-voice` 路由使用 DSH WebServer 默认的登录鉴权。
+
+## 环境要求
+
+- DeepSeek Harness `0.4.0-rc.1` 及以上（0.4.x 系列；已在 macOS 桌面端验证，其他平台尚未验证）。
+- DSH 宿主上的 Node.js 22+。
+- 麦克风，以及支持 Web Audio / `getUserMedia` / `EventSource` 的 Chromium 浏览器环境（DSH 桌面端与 Web UI 均可）。
+- 至少一个 **OpenAI 兼容**的云端 STT 或 TTS 服务商；也可以指向你自己部署、实现同样接口的网关。
+
+## 安装
+
+### 从 npm 安装（推荐）
+
+发布后，在 DSH 打开 **插件 → 添加插件**，输入 `dsh-cloud-voice`，安装并启用。或使用命令行：
+
+```sh
+dsh plugin --profile desktop add dsh-cloud-voice@latest
+```
+
+`desktop` 换成你实际使用的 profile 名（`dsh web` 用 `web`），然后重启 DSH。
+
+### 从 GitHub 安装
+
+在 **插件 → 添加插件** 中粘贴仓库地址：
+
+```text
+https://github.com/WilShi/dsh-cloud-voice
+```
+
+### 从本地目录安装
+
+```sh
+git clone https://github.com/WilShi/dsh-cloud-voice.git
+cd dsh-cloud-voice && npm install && npm run build
+dsh plugin --profile desktop add "$(pwd)"
+```
+
+## 配置
+
+1. 打开 **设置 → 云语音**。
+2. 从预设添加一个服务商（如 OpenAI、SiliconFlow 硅基流动、Groq），或添加 **自定义服务商**。
+3. 填写 Base URL、模型、音色与 API Key。已保存 Key 时再次保存请留空；勾选 **清除已保存的 API Key** 可删除。
+4. 选择默认的 **STT** 与 **TTS** 服务商，点击 **保存设置**。可点 **试听已保存的 TTS** 验证当前保存的合成配置。
+5. 打开任意会话，输入框右侧会出现麦克风按钮。点击并允许麦克风权限后直接说话；再次点击（或按 `Esc`）结束语音模式。
+
+服务商修改在下一次请求生效；对话行为（断句时长、插话方式、打断方式、唤醒词）在进入语音模式时读取，修改后请重新进入语音模式。
+
+## 服务商
+
+内置适配器遵循 OpenAI Audio API 约定。每个服务商可配置 Base URL、可选路径、模型、音色、API Key 请求头/前缀，以及 TTS 返回格式（`mp3`、`wav`、`opus`、`aac`、`flac`）。内置预设会自动填好非机密字段：
+
+| 预设 | 协议 | STT | TTS |
+|---|---|---|---|
+| OpenAI | `openai` | `gpt-4o-mini-transcribe` | `gpt-4o-mini-tts`（OpenAI 已公告 2027-01-06 停用） |
+| SiliconFlow 硅基流动 | `openai` | `FunAudioLLM/SenseVoiceSmall` | `FunAudioLLM/CosyVoice2-0.5B` |
+| Groq | `openai` | `whisper-large-v3-turbo` | `canopylabs/orpheus-v1-english`（仅英语/阿语、仅 WAV、≤200 字符） |
+| OpenRouter | `openai` | `elevenlabs/scribe-v3` | `elevenlabs/eleven-v4` |
+| Fish Audio | `openai`（兼容层） | `fish-audio/transcribe-2-pro` | `fish-audio/s3-pro` |
+| 小米 MiMo | `xiaomi-chat-audio` | `mimo-v2.5-asr` | `mimo-v2.5-tts` |
+| MiniMax | `minimax` | `asr-1.0` | `speech-2.8-hd` |
+| ElevenLabs | `elevenlabs` | `scribe_v3` | `eleven_v4` |
+
+接口细节与其他云厂商的接入方式见 [服务商说明](docs/PROVIDERS.zh.md)。
+
+### OpenAI 兼容接口约定
+
+**STT** — `POST {baseUrl}{path}`（默认路径 `/audio/transcriptions`），`multipart/form-data`：
+
+- `file`（16 kHz 单声道 16-bit WAV 录音）、`model`，可选 `language`、`prompt`；
+- 默认请求头 `Authorization: Bearer <apiKey>`（可在 **高级选项** 修改）；
+- 返回 JSON 中的 `text`（也接受纯文本响应）。
+
+**TTS** — `POST {baseUrl}{path}`（默认路径 `/audio/speech`），JSON 包含 `model`、`input`，可选 `voice`、`response_format`、`speed`、`instructions`；可通过设置文件里的 `extraBody` 追加 JSON 字段。返回 `audio/*` 音频字节。
+
+## 对话行为
+
+| 设置 | 默认 | 含义 |
+|---|---|---|
+| 说完自动发送 | 开 | 定稿后自动发送；关闭时把转写写入输入框供编辑。 |
+| 朗读回复 | 开 | 用 TTS 朗读当前语音会话的回复；关闭后语音模式只做听写。 |
+| 静音断句 | 1000 ms | 末尾静音多久结束一句。 |
+| 最短语音 / 单句最长 | 260 ms / 30000 ms | 过滤短噪声；超长语音在达到上限时截断。 |
+| 执行中插话方式 | `steer` | `steer` 注入当前回合；`cancel` 取消当前回合再发送；`queue` 等回合结束后发送。 |
+| 朗读时打断方式 | `auto` | `auto`：朗读时开口即打断（依赖浏览器回声消除，建议耳机）；`manual`：用 **停止朗读** 按钮或 `Esc`；`off`：朗读时忽略麦克风。 |
+| 语音停止指令 | 开 | 说 `停止朗读` / `stop reading` 停止播放；说 `停止任务` / `停止` / `stop` / `cancel` 取消运行中的回合。 |
+| 边说边出字 | 关 | 说话期间周期性把当前录音发给 STT 以显示中间文本；每次中间识别都是一次额外计费请求。 |
+| 唤醒词 | 空 | 设置后仅处理以唤醒词开头的转写。这是云端转写后的前缀匹配，不是本地唤醒引擎；待机时的音频仍会发给 STT。 |
+| 识别语言 | `zh` | 作为 STT 的 `language` 字段发送（`auto` 除外）。 |
+
+## 使用语音模式
+
+- **说话**：点击输入框右侧麦克风。状态条会显示 *正在聆听… / 正在听你说… / 正在识别… / 正在思考 / 执行… / 正在朗读…*。停顿后整句自动发送。
+- **朗读时开口打断**：`auto` 模式下开口即可停止播放，并取消仍在运行的任务；你打断时说的那句话会作为下一条指令继续识别与发送。外放环境请改用 `manual` 模式，用 **停止朗读** 按钮或 `Esc`。
+- **执行中插话**：助手思考或调用工具时说出新指令，按 **执行中插话方式** 处理；`steer` 在下一个步骤边界注入，不会中止已经开始的工具调用。
+- **停止**：再次点击麦克风、点 **结束语音**，或不在朗读时按 `Esc`。**停止任务** 会取消当前回合；**停止朗读** 只停止音频。
+- **唤醒词**：设置唤醒词后，把唤醒词和指令一起说（例如“小云，打开计算器”），前缀会在发送前去掉。
+
+## 隐私与安全
+
+- 麦克风音频在浏览器采集后发给 DSH 宿主，再由宿主只转发给已配置的 STT 服务商；当前语音会话的回复文本只发给已配置的 TTS 服务商。
+- API Key 存在宿主的 `$DSH_HOME/cloud-voice/settings.json`（权限 `0600`）。`GET /cloud-voice/config` 与 `/settings` 只返回 `hasKey` 标志，绝不返回密钥。
+- `/cloud-voice` 路由使用 DSH WebServer 默认的登录鉴权；POST 路由额外拒绝跨站 `Origin`。插件不包含遥测。
+- 音频只在内存中处理，不把录音或转写写入磁盘；边说边出字默认为关闭。
+
+## 已知限制
+
+- 云端 STT 按句调用（每句一次请求）；只有开启可选的“边说边出字”才会发送多次中间请求。首包延迟取决于所选服务商。
+- 自动开口打断依赖浏览器回声消除与能量阈值；外放时可能自触发或打不断，建议耳机或手动模式。
+- `cancel` 先请求取消再排队发送新指令，时序取决于宿主多快收敛；`steer` 不会强制停止正在进行的工具调用。
+- 唤醒词匹配发生在云端转写之后，所以语音模式开启期间待机音频也会上传 STT（并按量计费）。
+- 阿里云百炼（DashScope Qwen-Audio）与火山引擎豆包语音使用各自的原生语音协议，本版尚未包含专用适配器；可先用 OpenAI 兼容网关或其他预设（见 [服务商说明](docs/PROVIDERS.zh.md)）。
+- 只朗读当前语音会话的回复；其他会话、子代理、标题与压缩等内部流不会被朗读。
+- 界面渲染已按 DSH 0.4 的 API 源码核对，但本环境无法做交互式浏览器截图验证；Windows/Linux 及旧版 DSH 尚未测试。
+
+## 开发
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+`lib/index.js`（宿主）与 `lib/client.js`（浏览器模块）是已提交的构建产物，npm 包发布的就是这两个文件；不要手动修改。
+
+## 许可证
+
+MIT © 2026 WilShi

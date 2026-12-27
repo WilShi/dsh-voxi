@@ -4,7 +4,7 @@
 
 [English](README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-> 独立社区插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由与 API 级测试已验证；构建环境未能做界面截图验证）。
+> 独立原创社区插件：独立代码库，不基于任何现有语音插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由与 API 级测试已验证；构建环境未能做界面截图验证）。
 
 ## 为什么用它
 
@@ -25,7 +25,7 @@
 
 ### 从 npm 安装（推荐）
 
-发布后，在 DSH 打开 **插件 → 添加插件**，输入 `dsh-cloud-voice`，安装并启用。或使用命令行：
+在 DSH 打开 **插件 → 添加插件**，输入 `dsh-cloud-voice`，安装并启用。或使用命令行：
 
 ```sh
 dsh plugin --profile desktop add dsh-cloud-voice@latest

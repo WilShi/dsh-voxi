@@ -4,7 +4,7 @@ Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your
 
 [中文](README.zh.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
-> Independent community plugin, not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes and API-level tests verified; live UI rendering was not screenshot-verified in the build environment).
+> Original standalone community plugin: independent codebase, not a fork of any existing voice plugin, and not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes and API-level tests verified; live UI rendering was not screenshot-verified in the build environment).
 
 ## Why this plugin
 
@@ -25,7 +25,7 @@ Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your
 
 ### From npm (recommended)
 
-After publishing: in DSH open **Plugins → Add plugin**, enter `dsh-cloud-voice`, install and enable it. Or use the CLI:
+In DSH open **Plugins → Add plugin**, enter `dsh-cloud-voice`, install and enable it. Or use the CLI:
 
 ```sh
 dsh plugin --profile desktop add dsh-cloud-voice@latest

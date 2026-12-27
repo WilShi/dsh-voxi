@@ -182,7 +182,7 @@ test('cancel mutes the rest of the turn; a new turn speaks again', async () => {
   listeners.get('agent/pre-step')({ agent: { id: 'sess-a' }, turn: 5, step: 1 }, async () => {})
   const tap = listeners.get('llm/stream')
   const iter = tap({ sessionId: 'sess-a' }, () => fakeStream([{ type: 'text-delta', text: '不会读。' }, { type: 'finish', reason: { kind: 'stop' } }]))
-  const cancel = await json('POST', '/cancel', { sessionId: 'sess-a', reason: 'barge-in' })
+  const cancel = await json('POST', '/cancel', { sessionId: 'sess-a', reason: 'stop-reading' })
   assert.equal(cancel.status, 200)
   for await (const _c of iter) { /* drain */ }
   await new Promise((r) => setTimeout(r, 150))
@@ -208,4 +208,36 @@ test('TTS errors are reported over SSE without crashing the stream', async () =>
   const off = await json('POST', '/toggle', { sessionId: 'sess-a', on: false })
   assert.equal(off.data.active, null)
   stop()
+})
+test('barge-in suppresses only the current stream; a steered continuation in the same turn is spoken', async () => {
+  await json('POST', '/toggle', { sessionId: 'sess-a', on: true })
+  const sse = sseCollector()
+  const stop = await sse.ready
+  const tap = listeners.get('llm/stream')
+  listeners.get('agent/pre-step')({ agent: { id: 'sess-a' }, turn: 7, step: 1 }, async () => {})
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  async function* controlled() {
+    yield { type: 'text-delta', text: '第一句。' }
+    await gate
+    yield { type: 'text-delta', text: '旧文本剩余。' }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+  const drain = (async () => { for await (const _chunk of tap({ sessionId: 'sess-a' }, () => controlled())) { /* drain */ } })()
+  assert.ok(await waitFor(() => sse.events.some((e) => e.event === 'audio')), 'first sentence is spoken')
+  const cancelled = await json('POST', '/cancel', { sessionId: 'sess-a', reason: 'barge-in' })
+  assert.equal(cancelled.status, 200)
+  release()
+  await drain
+  await new Promise((r) => setTimeout(r, 120))
+  assert.equal(sse.events.filter((e) => e.event === 'audio').length, 1, 'rest of the interrupted stream stays silent')
+  // A new stream in the SAME turn (the agent's continuation after a steer) is spoken again.
+  for await (const _chunk of tap({ sessionId: 'sess-a' }, () => fakeStream([
+    { type: 'text-delta', text: '修正后的回答。' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]))) { /* drain */ }
+  assert.ok(await waitFor(() => sse.events.filter((e) => e.event === 'audio').length === 2), 'new stream in same turn is spoken')
+  assert.equal(sse.events.filter((e) => e.event === 'audio')[1].data.text, '修正后的回答。')
+  stop()
+  await json('POST', '/toggle', { sessionId: 'sess-a', on: false })
 })

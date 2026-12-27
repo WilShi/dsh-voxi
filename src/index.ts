@@ -180,20 +180,29 @@ export function apply(ctx: HostContext): void {
   }
 
   const isSuppressed = (sessionId: string, streamId: number, turn: number | undefined): boolean => {
-    if (!mutedTurn.has(sessionId)) return false
-    const mt = mutedTurn.get(sessionId)
-    if (mt !== null && mt !== undefined && turn !== undefined) {
-      if (turn !== mt) {
-        mutedTurn.delete(sessionId)
-        mutedStream.delete(sessionId)
+    if (!mutedTurn.has(sessionId) && !mutedStream.has(sessionId)) return false
+    if (mutedTurn.has(sessionId)) {
+      const mt = mutedTurn.get(sessionId)
+      if (mt !== null && mt !== undefined && turn !== undefined) {
+        if (turn !== mt) {
+          mutedTurn.delete(sessionId)
+          mutedStream.delete(sessionId)
+          return false
+        }
+        return true
+      }
+      if (mt !== null && mt !== undefined) {
+        // Turn is currently unknown; only a stream-level suppression can apply below.
         return false
       }
-      return true
     }
     const ms = mutedStream.get(sessionId)
-    if (ms !== undefined && streamId !== ms) {
-      mutedTurn.delete(sessionId)
+    if (ms === undefined) return false
+    if (streamId !== ms) {
+      // A new stream begins: lift stream-only suppression. A turn-level mute set with a known
+      // turn number is kept (handled in the first branch on subsequent calls).
       mutedStream.delete(sessionId)
+      if (mutedTurn.get(sessionId) === null) mutedTurn.delete(sessionId)
       return false
     }
     return true
@@ -395,7 +404,16 @@ export function apply(ctx: HostContext): void {
     speakEpoch += 1
     ttsQueue.length = 0
     abortTtsRequests()
-    suppressCurrent(sessionId)
+    if (reason === 'barge-in') {
+      // Speaking over playback only suppresses the rest of the current text stream. If the user's
+      // instruction is steered into the same turn, the next stream (new step) is spoken again.
+      const current = currentStreamBySession.get(sessionId)
+      mutedTurn.delete(sessionId)
+      if (current !== undefined) mutedStream.set(sessionId, current)
+      else mutedStream.delete(sessionId)
+    } else {
+      suppressCurrent(sessionId)
+    }
     broadcast('stopped', { sessionId, reason })
     sendJson(res, 200, { ok: true, active: activeVoiceSession })
   })

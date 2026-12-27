@@ -148,6 +148,7 @@ export function apply(ctx: HostContext): void {
   let audioSeq = 0
   let ttsPumping = false
   const ttsQueue: TtsJob[] = []
+  const ttsControllers = new Set<AbortController>()
   const sseClients = new Set<ServerResponse>()
   let sseEmptyTimer: ReturnType<typeof setTimeout> | null = null
   const turnBySession = new Map<string, number>()
@@ -209,10 +210,16 @@ export function apply(ctx: HostContext): void {
     }
   }
 
+  const abortTtsRequests = (): void => {
+    for (const c of ttsControllers) { try { c.abort() } catch { /* ignore */ } }
+    ttsControllers.clear()
+  }
+
   const deactivate = (): void => {
     activeVoiceSession = null
     speakEpoch += 1
     ttsQueue.length = 0
+    abortTtsRequests()
     clearMute()
     broadcast('mode', { active: null })
   }
@@ -222,7 +229,10 @@ export function apply(ctx: HostContext): void {
     const turn = turnBySession.get(sessionId)
     if (isSuppressed(sessionId, streamId, turn)) return
     if (!/[\p{L}\p{N}]/u.test(text)) return
-    if (ttsQueue.length >= 60) return
+    if (ttsQueue.length >= 60) {
+      if (ttsQueue.length === 60) broadcast('tts-error', { sessionId, code: 'queue_overflow', message: '朗读队列过长，已跳过部分句子' })
+      return
+    }
     ttsQueue.push({ sessionId, streamId, turn, epoch: speakEpoch, text, seq: ++audioSeq })
     void pumpTtsQueue()
   }
@@ -241,8 +251,10 @@ export function apply(ctx: HostContext): void {
           broadcast('tts-error', { sessionId: job.sessionId, code: 'tts_not_configured', message: '尚未配置 TTS 服务商，请在 设置 → 云语音 中配置' })
           continue
         }
+        const controller = new AbortController()
+        ttsControllers.add(controller)
         try {
-          const result = await callTts(provider, job.text)
+          const result = await callTts(provider, job.text, { signal: controller.signal })
           if (job.sessionId !== activeVoiceSession || job.epoch !== speakEpoch) continue
           if (isSuppressed(job.sessionId, job.streamId, job.turn)) continue
           broadcast('audio', {
@@ -257,6 +269,8 @@ export function apply(ctx: HostContext): void {
           })
           lastTtsError = { key: '', at: 0 }
         } catch (e) {
+          // Cancelled requests (barge-in/stop/toggle) and stale epochs are expected; stay quiet.
+          if (controller.signal.aborted || job.sessionId !== activeVoiceSession || job.epoch !== speakEpoch) continue
           const message = describeProviderError(e)
           const key = `${job.sessionId}:${message}`
           const now = Date.now()
@@ -264,6 +278,8 @@ export function apply(ctx: HostContext): void {
             lastTtsError = { key, at: now }
             broadcast('tts-error', { sessionId: job.sessionId, code: e instanceof ProviderRequestError ? (e.code || 'provider_error') : 'tts_error', message })
           }
+        } finally {
+          ttsControllers.delete(controller)
         }
       }
     } finally {
@@ -357,6 +373,7 @@ export function apply(ctx: HostContext): void {
         activeVoiceSession = sessionId
         speakEpoch += 1
         ttsQueue.length = 0
+        abortTtsRequests()
         clearMute(sessionId)
         broadcast('mode', { active: sessionId })
       }
@@ -377,6 +394,7 @@ export function apply(ctx: HostContext): void {
     }
     speakEpoch += 1
     ttsQueue.length = 0
+    abortTtsRequests()
     suppressCurrent(sessionId)
     broadcast('stopped', { sessionId, reason })
     sendJson(res, 200, { ok: true, active: activeVoiceSession })
@@ -421,7 +439,8 @@ export function apply(ctx: HostContext): void {
     try { audio = Buffer.from(body.audioBase64, 'base64') } catch { throw new HttpError(400, 'bad_audio', 'audioBase64 is invalid') }
     if (audio.length < 44 || audio.length > 12 * 1024 * 1024) throw new HttpError(413, 'bad_audio', 'audio must be a non-empty recording under 12 MiB')
     const mime = typeof body.mime === 'string' ? body.mime.slice(0, 60) : 'audio/wav'
-    const language = typeof body.language === 'string' ? body.language.slice(0, 20) : settings.behavior.language
+    const requestedLanguage = typeof body.language === 'string' ? body.language.slice(0, 20) : ''
+    const language = requestedLanguage || provider.stt.language || settings.behavior.language
     const prompt = typeof body.prompt === 'string' ? body.prompt.slice(0, 1000) : undefined
     const text = await callStt(provider, audio, { language, mime, prompt })
     sendJson(res, 200, { ok: true, text })
@@ -468,6 +487,7 @@ export function apply(ctx: HostContext): void {
     for (const res of sseClients) { try { res.end() } catch { /* ignore */ } }
     sseClients.clear()
     ttsQueue.length = 0
+    abortTtsRequests()
     activeVoiceSession = null
   })
 }

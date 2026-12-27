@@ -89,6 +89,10 @@ test('helper sanitizes credentials and extracts messages', () => {
   assert.equal(sanitizeProviderError('bad sk-abcdef123456 and Bearer abcdef123456'), 'bad sk-*** and Bearer ***')
   assert.equal(extractUpstreamMessage({ error: { message: 'nope' } }), 'nope')
   assert.equal(extractUpstreamMessage({ msg: 'x' }), 'x')
+  const customKey = 'mimo-secret-key-ABCDEF123456'
+  const redacted = sanitizeProviderError(`upstream echoed ${customKey} and xi-api-key: ${customKey} and api-key=${customKey}`, 400, customKey)
+  assert.doesNotMatch(redacted, /mimo-secret-key/)
+  assert.match(redacted, /\*\*\*/)
 })
 test('Xiaomi MiMo chat-audio STT/TTS shape with api-key header', async () => {
   const seen = []

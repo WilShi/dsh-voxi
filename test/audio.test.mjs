@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { encodeWav, resampleLinear, bytesToBase64, base64ToBytes, concatFloat } from '../src/client/audio.ts'
+import { TtsPlayer, encodeWav, resampleLinear, bytesToBase64, base64ToBytes, concatFloat } from '../src/client/audio.ts'
 
 test('encodeWav writes a valid 16-bit mono WAV header', () => {
   const samples = new Float32Array([0, 0.5, -0.5, 1])
@@ -34,4 +34,46 @@ test('base64 helpers round-trip binary data', () => {
 test('concatFloat joins chunks', () => {
   const out = concatFloat([new Float32Array([1, 2]), new Float32Array([3])])
   assert.deepEqual([...out], [1, 2, 3])
+})
+test('TtsPlayer plays queued clips in order and clears the playing gate', async () => {
+  const started = []
+  const playingEvents = []
+  let current = null
+  class FakeSource {
+    constructor() { this.buffer = null; this.onended = null }
+    connect() {}
+    start() { started.push(this.buffer.id); current = this }
+    stop() {}
+  }
+  class FakeAudioContext {
+    constructor() { this.state = 'running'; this.destination = {} }
+    resume() { return Promise.resolve() }
+    createBufferSource() { return new FakeSource() }
+    decodeAudioData(ab, ok) { ok({ id: String.fromCharCode(...new Uint8Array(ab)) }) }
+  }
+  globalThis.window = { AudioContext: FakeAudioContext }
+  try {
+    const player = new TtsPlayer({
+      onPlayingChange: (p) => playingEvents.push(p),
+      onCaption: () => {},
+      onError: (m) => { throw new Error('player error: ' + m) },
+    })
+    await player.enqueueBase64(Buffer.from('A').toString('base64'), 'one')
+    await player.enqueueBase64(Buffer.from('B').toString('base64'), 'two')
+    assert.deepEqual(started, ['A'])
+    assert.equal(player.isPlaying(), true)
+    current.onended()
+    assert.deepEqual(started, ['A', 'B'], 'second queued sentence starts after the first ends')
+    assert.equal(player.isPlaying(), true)
+    current.onended()
+    assert.equal(player.isPlaying(), false)
+    assert.deepEqual(playingEvents, [true, false])
+    // stop() invalidates in-flight decodes and clears queue state
+    await player.enqueueBase64(Buffer.from('C').toString('base64'), 'three')
+    player.stop()
+    current.onended?.()
+    assert.equal(player.isPlaying(), false)
+  } finally {
+    delete globalThis.window
+  }
 })

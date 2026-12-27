@@ -84,6 +84,7 @@ class VoiceBus {
   controls: VoiceControls | null = null
   private listeners = new Set<() => void>()
   private sse: EventSource | null = null
+  private ownerLost: (() => void) | null = null
   private audioChain: Promise<void> = Promise.resolve()
   constructor() {
     this.player = new TtsPlayer({
@@ -94,6 +95,7 @@ class VoiceBus {
   }
   subscribe = (fn: () => void): (() => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn) } }
   getSnapshot = (): VoiceUi => this.ui
+  setOwnerLostHandler(fn: (() => void) | null): void { this.ownerLost = fn }
   setUi = (patch: Partial<VoiceUi>): void => { this.ui = { ...this.ui, ...patch }; for (const fn of this.listeners) fn() }
   ensureSse(): void {
     if (this.sse || typeof EventSource === 'undefined') return
@@ -102,7 +104,16 @@ class VoiceBus {
     es.onopen = (): void => { this.setUi({ sseDown: false }) }
     es.onerror = (): void => { this.setUi({ sseDown: true }) }
     es.addEventListener('mode', (ev) => {
-      try { const d = JSON.parse((ev as MessageEvent).data); this.setUi({ serverActive: typeof d.active === 'string' ? d.active : null }) } catch { /* ignore */ }
+      try {
+        const d = JSON.parse((ev as MessageEvent).data)
+        const active = typeof d.active === 'string' ? d.active : null
+        this.setUi({ serverActive: active })
+        const mine = this.ui.activeSessionId
+        if (this.ui.active && mine && active !== mine) {
+          // Another tab claimed voice mode, or the host ended it: release this tab's microphone.
+          try { this.ownerLost?.() } catch { /* ignore */ }
+        }
+      } catch { /* ignore */ }
     })
     es.addEventListener('audio', (ev) => {
       try {
@@ -232,7 +243,6 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
   const behaviorRef = useRef<any>({})
   const recorderRef = useRef<VoiceRecorder | null>(null)
   const utteranceChainRef = useRef<Promise<void>>(Promise.resolve())
-  const justBargedRef = useRef(false)
   const stopReadingRef = useRef<() => void>(() => {})
   const cancelTaskRef = useRef<() => Promise<void>>(async () => {})
   const stopVoiceRef = useRef<() => Promise<void>>(async () => {})
@@ -311,13 +321,12 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
   partialRef.current = partial
 
   const handleBargeIn = (): void => {
-    justBargedRef.current = true
+    // Barge-in stops playback immediately. The turn is steered/cancelled later, only after the
+    // spoken instruction has been transcribed and matched (so "停止朗读" never cancels a task).
     bus.player.stop()
     const sid = sessionIdRef.current
     if (sid) void postJson('/cancel', { sessionId: sid, reason: 'barge-in' }).catch(() => {})
-    const session = sid ? clientCtx?.sessions?.binding?.(sid)?.session : null
-    if (runningRef.current && session?.cancel) { try { void session.cancel() } catch { /* ignore */ } }
-    bus.setUi({ notice: T('已打断，请继续说…', 'Interrupted — keep talking…'), caption: '' })
+    bus.setUi({ notice: T('已停止朗读，请继续说…', 'Playback stopped — keep talking…'), caption: '' })
   }
   bargeRef.current = handleBargeIn
 
@@ -354,10 +363,8 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
     const session = clientCtx?.sessions?.binding?.(sid)?.session
     const interruptMode = behavior.interruptMode === 'cancel' || behavior.interruptMode === 'queue' ? behavior.interruptMode : 'steer'
     const wasRunning = runningRef.current
-    const wasBarged = justBargedRef.current
-    justBargedRef.current = false
     let mode: 'steer' | 'queue' = 'queue'
-    if (wasRunning && !wasBarged) {
+    if (wasRunning) {
       if (interruptMode === 'steer') mode = 'steer'
       else if (interruptMode === 'cancel') {
         try { await session?.cancel?.() } catch { /* ignore */ }
@@ -367,7 +374,14 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
     try {
       if (session && typeof session.prompt === 'function') {
         let res = await session.prompt([{ type: 'text', text }], mode)
-        if ((!res || res.ok !== true) && mode === 'steer') res = await session.prompt([{ type: 'text', text }], 'queue')
+        if ((!res || res.ok !== true) && mode === 'steer') {
+          // Only retry when the host explicitly says the running turn no longer accepts steering;
+          // a transport/timeout failure could have been accepted already, so do not risk duplicate sends.
+          const code = String(res?.error?.code || '')
+          if (/steer[-_]unavailable|not[-_]running|no[-_]running|not[-_]steerable/i.test(code)) {
+            res = await session.prompt([{ type: 'text', text }], 'queue')
+          }
+        }
         if (res && res.ok === true) {
           bus.setUi({ notice: mode === 'steer' ? T('已插话，正在调整…', 'Steered the running turn') : '' })
           return
@@ -430,6 +444,9 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
         onPartial: (wav) => partialRef.current(wav),
         onBargeIn: () => bargeRef.current(),
         onError: (m) => bus.setUi({ error: m }),
+        onTrackEnded: () => {
+          void stopVoiceRef.current().then(() => bus.setUi({ error: T('麦克风连接已断开，请检查设备后重试。', 'Microphone disconnected. Check the device and try again.') }))
+        },
       })
       await recorder.start()
       recorderRef.current = recorder
@@ -443,7 +460,6 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
         throw e
       }
       activeRef.current = true
-      justBargedRef.current = false
       bus.setUi({
         active: true,
         activeSessionId: sid,
@@ -465,7 +481,11 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
       stopReading: () => stopReadingRef.current(),
       cancelTask: () => { void cancelTaskRef.current() },
     }
-    return () => { if (bus.controls) bus.controls = null }
+    bus.setOwnerLostHandler(() => { if (activeRef.current) void stopVoiceRef.current() })
+    return () => {
+      if (bus.controls) bus.controls = null
+      bus.setOwnerLostHandler(null)
+    }
   }, [])
 
   useEffect(() => {
@@ -483,7 +503,10 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
       else void stopVoiceRef.current()
     }
     window.addEventListener('keydown', onKey)
-    const onGesture = (): void => { bus.player.warm() }
+    const onGesture = (): void => {
+      bus.player.warm()
+      recorderRef.current?.resume()
+    }
     document.addEventListener('pointerdown', onGesture, { passive: true })
     document.addEventListener('keydown', onGesture, { passive: true })
     return () => {
@@ -524,8 +547,8 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
 export function VoiceStatusBar({ sessionId }: { sessionId?: string }): React.ReactElement | null {
   const lang = useLang()
   const ui = useVoiceUi()
-  if (!ui.active) return null
-  if (ui.activeSessionId && sessionId && ui.activeSessionId !== sessionId) return null
+  if (!ui.active && !ui.error && !ui.notice) return null
+  if (ui.active && ui.activeSessionId && sessionId && ui.activeSessionId !== sessionId) return null
   const phaseLabel = ({
     idle: '',
     listening: T('正在聆听…', 'Listening…', lang),
@@ -539,16 +562,17 @@ export function VoiceStatusBar({ sessionId }: { sessionId?: string }): React.Rea
     <>
       <style>{CSS}</style>
       <div className="dshcv-bar" role="status" aria-live="polite">
-        <span className="dshcv-dot" data-phase={ui.phase} />
-        <span className="dshcv-phase">{phaseLabel}</span>
-        {ui.playing && <span className="dshcv-hint" style={{ margin: 0 }}>{T('可直接开口打断', 'Speak to interrupt', lang)}</span>}
-        {ui.caption && <span className="dshcv-caption" title={ui.caption}>🔊 {ui.caption}</span>}
-        {ui.partial && <span className="dshcv-caption">{ui.partial}</span>}
-        {ui.userText && <span className="dshcv-caption" title={ui.userText}>{T('你：', 'You: ', lang)}{ui.userText}</span>}
-        <span style={{ display: 'inline-flex', gap: '6px', marginLeft: 'auto' }}>
-          {ui.playing && <button type="button" className="dshcv-btn" onClick={() => bus.controls?.stopReading()}>{T('停止朗读', 'Stop speaking', lang)}</button>}
-          {ui.running && <button type="button" className="dshcv-btn" onClick={() => bus.controls?.cancelTask()}>{T('停止任务', 'Stop task', lang)}</button>}
-          <button type="button" className="dshcv-btn" onClick={() => bus.controls?.stopVoice()}>{T('结束语音', 'End voice', lang)}</button>
+        {ui.active && <span className="dshcv-dot" data-phase={ui.phase} />}
+        <span className="dshcv-phase">{ui.active ? phaseLabel : T('云语音', 'Cloud voice', lang)}</span>
+        {ui.active && ui.playing && <span className="dshcv-hint" style={{ margin: 0 }}>{T('可直接开口打断', 'Speak to interrupt', lang)}</span>}
+        {ui.active && ui.caption && <span className="dshcv-caption" title={ui.caption}>🔊 {ui.caption}</span>}
+        {ui.active && ui.partial && <span className="dshcv-caption">{ui.partial}</span>}
+        {ui.active && ui.userText && <span className="dshcv-caption" title={ui.userText}>{T('你：', 'You: ', lang)}{ui.userText}</span>}
+        <span style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '6px', marginLeft: 'auto' }}>
+          {ui.active && ui.playing && <button type="button" className="dshcv-btn" onClick={() => bus.controls?.stopReading()}>{T('停止朗读', 'Stop speaking', lang)}</button>}
+          {ui.active && ui.running && <button type="button" className="dshcv-btn" onClick={() => bus.controls?.cancelTask()}>{T('停止任务', 'Stop task', lang)}</button>}
+          {ui.active && <button type="button" className="dshcv-btn" onClick={() => bus.controls?.stopVoice()}>{T('结束语音', 'End voice', lang)}</button>}
+          {!ui.active && <button type="button" className="dshcv-btn" onClick={() => bus.setUi({ error: '', notice: '' })}>{T('关闭提示', 'Dismiss', lang)}</button>}
         </span>
         {ui.notice && <span className="dshcv-msg">{ui.notice}</span>}
         {ui.error && <span className="dshcv-msg dshcv-err" role="alert">{ui.error}</span>}
@@ -744,7 +768,7 @@ export function VoiceSettingsView(): React.ReactElement {
         <div className="dshcv-row" style={{ marginTop: 8 }}>
           {kind === 'stt' ? (
             <div className="dshcv-field">
-              <label>{T('识别语言（zh / en / auto）', 'Language (zh / en / auto)', lang)}</label>
+              <label>{T('识别语言（留空用默认值，auto = 自动）', 'Language (blank = default, auto = detect)', lang)}</label>
               <input className="dshcv-input" value={ep.language || ''} placeholder="zh" onChange={(e) => updateEndpoint(p.id, kind, 'language', e.target.value)} />
             </div>
           ) : (
@@ -782,7 +806,7 @@ export function VoiceSettingsView(): React.ReactElement {
           </label>
         )}
         <details className="dshcv-adv">
-          <summary>{T('高级选项（接口路径、鉴权头、额外参数）', 'Advanced (path, auth header, extra parameters)', lang)}</summary>
+          <summary>{T('高级选项（接口路径与鉴权头）', 'Advanced (path and auth header)', lang)}</summary>
           <div className="dshcv-row" style={{ marginTop: 6 }}>
             <div className="dshcv-field">
               <label>{T('接口路径', 'Path', lang)}</label>
@@ -928,7 +952,7 @@ export function VoiceSettingsView(): React.ReactElement {
               <input className="dshcv-input" type="number" min="5000" max="120000" step="1000" value={behavior.maxUtteranceMs ?? 30000} onChange={(e) => patchBehavior('maxUtteranceMs', Number(e.target.value))} />
             </div>
             <div className="dshcv-field" style={{ flex: '0 1 140px' }}>
-              <label>{T('识别语言', 'Recognition language', lang)}</label>
+              <label>{T('默认识别语言', 'Default recognition language', lang)}</label>
               <input className="dshcv-input" value={behavior.language || 'zh'} placeholder="zh" onChange={(e) => patchBehavior('language', e.target.value)} />
             </div>
             <div className="dshcv-field" style={{ flex: '0 1 160px' }}>
@@ -937,7 +961,7 @@ export function VoiceSettingsView(): React.ReactElement {
             </div>
           </div>
           <div className="dshcv-hint" style={{ marginTop: 8 }}>
-            {T('提示：选择“取消当前任务”或开启自动打断后，在助手思考/执行/朗读时直接说话即可中断它（朗读中开口会自动取消仍在该回合运行的任务）。自动打断依赖麦克风回声消除，外放环境建议耳机或改为手动。', 'Tip: with Cancel mode or Auto barge-in, speaking while the assistant is thinking, working or reading interrupts it (speaking during playback cancels a still-running turn). Auto barge-in relies on microphone echo cancellation; use headphones or Manual with speakers.', lang)}
+            {T('提示：朗读时开口会先停止播放并把你说的话转写出来，再按“执行中插话方式”送达（取消当前任务 / 插话 / 排队）；只想停止音频可以直接点“停止朗读”或说“停止朗读”。自动打断依赖麦克风回声消除，外放环境建议耳机或改为手动。', 'Tip: speaking during playback stops the audio immediately and transcribes what you said; the instruction is then delivered according to Interrupt mode (cancel the task / steer / queue). To stop audio only, use Stop speaking or say “stop reading”. Auto barge-in relies on microphone echo cancellation; use headphones or Manual with speakers.', lang)}
           </div>
           <div className="dshcv-savebar">
             <button type="button" className="dshcv-btn dshcv-btn-primary" disabled={saving} onClick={() => { void save() }}>{saving ? T('保存中…', 'Saving…', lang) : T('保存设置', 'Save settings', lang)}</button>

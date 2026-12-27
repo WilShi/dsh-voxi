@@ -77,6 +77,7 @@ export interface RecorderCallbacks {
   onPartial: (wav: Uint8Array) => void | Promise<void>
   onBargeIn: () => void
   onError: (message: string) => void
+  onTrackEnded?: () => void
 }
 
 /**
@@ -88,6 +89,7 @@ export class VoiceRecorder {
   private opts: RecorderOptions
   private cb: RecorderCallbacks
   private active = false
+  private ending = false
   private stream: MediaStream | null = null
   private ctx: AudioContext | null = null
   private source: MediaStreamAudioSourceNode | null = null
@@ -121,6 +123,12 @@ export class VoiceRecorder {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     })
+    this.ending = false
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener('ended', () => {
+        if (this.active && !this.ending) this.cb.onTrackEnded?.()
+      })
+    }
     let ctx: AudioContext
     try {
       ctx = new AudioContext({ sampleRate: TARGET_RATE })
@@ -150,8 +158,14 @@ export class VoiceRecorder {
     this.resetUtterance()
   }
 
+  /** Resume a suspended AudioContext (browsers may suspend it before the first decoded frame). */
+  resume(): void {
+    try { if (this.ctx && this.ctx.state === 'suspended') void this.ctx.resume() } catch { /* ignore */ }
+  }
+
   stop(): void {
     this.active = false
+    this.ending = true
     try { if (this.proc) this.proc.onaudioprocess = null } catch { /* ignore */ }
     try { this.source?.disconnect() } catch { /* ignore */ }
     try { this.proc?.disconnect() } catch { /* ignore */ }
@@ -346,7 +360,7 @@ export class TtsPlayer {
   }
 
   private pump(): void {
-    if (this.playing) return
+    if (this.sources.size > 0) return
     const item = this.queue.shift()
     if (!item) return
     let ctx: AudioContext
@@ -355,17 +369,17 @@ export class TtsPlayer {
     src.buffer = item.buffer
     src.connect(ctx.destination)
     this.sources.add(src)
+    const wasPlaying = this.playing
     this.playing = true
     this.cb.onCaption(item.text)
-    this.cb.onPlayingChange(true)
+    if (!wasPlaying) this.cb.onPlayingChange(true)
     src.onended = (): void => {
       this.sources.delete(src)
-      if (this.sources.size === 0 && this.queue.length === 0) {
-        this.playing = false
-        this.cb.onPlayingChange(false)
-      } else {
-        this.pump()
-      }
+      if (this.sources.size > 0) return
+      // Immediately start the next queued sentence while keeping 'playing' true across the gap.
+      if (this.queue.length > 0) { this.pump(); return }
+      this.playing = false
+      this.cb.onPlayingChange(false)
     }
     try { src.start() } catch {
       this.sources.delete(src)

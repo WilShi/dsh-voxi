@@ -22,6 +22,7 @@ export interface TtsCallOptions {
   voice?: string
   responseFormat?: TtsConfig['responseFormat']
   speed?: number
+  signal?: AbortSignal
 }
 
 export interface TtsResult {
@@ -50,10 +51,12 @@ function authHeaders(cfg: { apiKey?: string; apiKeyHeader?: string; apiKeyPrefix
 }
 
 /** Remove likely secrets from an upstream error before it is logged or returned. */
-export function sanitizeProviderError(input: unknown, max = 400): string {
+export function sanitizeProviderError(input: unknown, max = 400, secret?: string): string {
   let text = typeof input === 'string' ? input : input instanceof Error ? input.message : String(input ?? 'unknown error')
+  if (typeof secret === 'string' && secret.length >= 4) text = text.split(secret).join('***')
   text = text.replace(/sk-[A-Za-z0-9_-]{6,}/g, 'sk-***')
   text = text.replace(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer ***')
+  text = text.replace(/\b(xi-api-key|api-key|x-api-key|authorization|x-authorization)\b(\s*[:=]\s*|\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1$2***')
   text = text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
@@ -69,14 +72,14 @@ function classifyFetchError(e: unknown): ProviderRequestError {
   return new ProviderRequestError(`无法连接语音服务：${sanitizeProviderError(e, 200)}`, undefined, 'network')
 }
 
-async function readErrorBody(res: Response): Promise<string> {
+async function readErrorBody(res: Response, secret?: string): Promise<string> {
   let raw = ''
   try { raw = (await res.text()).slice(0, 2000) } catch { return '' }
   try {
     const msg = extractUpstreamMessage(JSON.parse(raw) as unknown)
-    if (msg) return sanitizeProviderError(msg)
+    if (msg) return sanitizeProviderError(msg, 400, secret)
   } catch { /* not JSON */ }
-  return sanitizeProviderError(raw)
+  return sanitizeProviderError(raw, 400, secret)
 }
 
 export function extractUpstreamMessage(parsed: unknown): string | undefined {
@@ -105,14 +108,17 @@ function upstreamHttpError(status: number, detail: string): ProviderRequestError
   return new ProviderRequestError(`语音服务返回 HTTP ${status}${suffix}`, status, 'upstream')
 }
 
-async function fetchChecked(url: string, init: RequestInit, cfg: { timeoutMs?: number }, fallbackTimeout = 90000): Promise<Response> {
+async function fetchChecked(url: string, init: RequestInit, cfg: { timeoutMs?: number }, fallbackTimeout = 90000, signal?: AbortSignal): Promise<Response> {
   let res: Response
+  const timeout = AbortSignal.timeout(timeoutMs(cfg, fallbackTimeout))
+  const combined = signal ? AbortSignal.any([timeout, signal]) : timeout
   try {
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs(cfg, fallbackTimeout)) })
+    res = await fetch(url, { ...init, signal: combined })
   } catch (e) {
+    if (signal?.aborted) throw new ProviderRequestError('请求已取消', undefined, 'aborted')
     throw classifyFetchError(e)
   }
-  if (!res.ok) throw upstreamHttpError(res.status, await readErrorBody(res))
+  if (!res.ok) throw upstreamHttpError(res.status, await readErrorBody(res, (cfg as { apiKey?: string }).apiKey))
   return res
 }
 
@@ -153,14 +159,14 @@ function mimeForFormat(format: string | undefined): string {
   }
 }
 
-function audioResultFromResponse(res: Response, format: string | undefined): Promise<TtsResult> | TtsResult {
+function audioResultFromResponse(res: Response, format: string | undefined, secret?: string): Promise<TtsResult> | TtsResult {
   const contentType = (res.headers.get('content-type') || '').toLowerCase()
   if (contentType.includes('application/json') || contentType.includes('text/html')) {
     return (async () => {
       const raw = await res.text()
       let detail = raw.slice(0, 300)
       try { const msg = extractUpstreamMessage(JSON.parse(raw)); if (msg) detail = msg } catch { /* ignore */ }
-      throw new ProviderRequestError(`语音合成服务未返回音频：${sanitizeProviderError(detail, 240)}`, res.status, 'bad_response')
+      throw new ProviderRequestError(`语音合成服务未返回音频：${sanitizeProviderError(detail, 240, secret)}`, res.status, 'bad_response')
     })()
   }
   return (async () => {
@@ -210,8 +216,8 @@ async function openAiTts(cfg: TtsConfig, input: string, opts: TtsCallOptions): P
   body.response_format = format
   if (typeof speed === 'number' && Number.isFinite(speed)) body.speed = speed
   if (cfg.instructions) body.instructions = cfg.instructions
-  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000)
-  return audioResultFromResponse(res, format)
+  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000, opts.signal)
+  return audioResultFromResponse(res, format, cfg.apiKey)
 }
 
 // ---------- Xiaomi MiMo chat-completions audio protocol ----------
@@ -252,7 +258,7 @@ async function xiaomiTts(cfg: TtsConfig, input: string, opts: TtsCallOptions): P
     stream: false,
     audio: { ...(isRecord(extra.audio) ? extra.audio : {}), format, voice },
   }
-  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000)
+  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000, opts.signal)
   const parsed = await readJson(res)
   const data = parsed?.choices?.[0]?.message?.audio?.data
   if (typeof data !== 'string' || !data) throw new ProviderRequestError('语音合成服务未返回音频', res.status, 'bad_response')
@@ -298,9 +304,9 @@ async function elevenTts(cfg: TtsConfig, input: string, opts: TtsCallOptions): P
   if (typeof cfg.speed === 'number' && Number.isFinite(cfg.speed)) {
     body.voice_settings = { ...(isRecord(extra.voice_settings) ? extra.voice_settings : {}), speed: cfg.speed }
   }
-  const res = await fetchChecked(u.toString(), { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000)
+  const res = await fetchChecked(u.toString(), { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000, opts.signal)
   const mimeFormat = outputFormat.startsWith('wav') ? 'wav' : outputFormat.startsWith('opus') ? 'opus' : outputFormat.startsWith('flac') ? 'flac' : 'mp3'
-  return audioResultFromResponse(res, mimeFormat)
+  return audioResultFromResponse(res, mimeFormat, cfg.apiKey)
 }
 
 // ---------- MiniMax protocol ----------
@@ -343,12 +349,12 @@ async function minimaxTts(cfg: TtsConfig, input: string, opts: TtsCallOptions): 
     voice_setting: voiceSetting,
     audio_setting: audioSetting,
   }
-  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000)
+  const res = await fetchChecked(url, { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders(cfg) }, body: JSON.stringify(body) }, cfg, 90000, opts.signal)
   const parsed = await readJson(res)
   const hex = parsed?.data?.audio
   if (typeof hex !== 'string' || !hex.trim()) {
     const msg = extractUpstreamMessage(parsed)
-    throw new ProviderRequestError(`语音合成服务未返回音频${msg ? `：${sanitizeProviderError(msg, 200)}` : ''}`, res.status, 'bad_response')
+    throw new ProviderRequestError(`语音合成服务未返回音频${msg ? `：${sanitizeProviderError(msg, 200, cfg.apiKey)}` : ''}`, res.status, 'bad_response')
   }
   const clean = hex.replace(/\s+/g, '')
   if (!/^[0-9a-fA-F]+$/.test(clean) || clean.length % 2 !== 0) throw new ProviderRequestError('语音合成服务返回了无法解码的音频', res.status, 'bad_response')

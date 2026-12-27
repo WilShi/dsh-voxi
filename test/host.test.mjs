@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply } from '../lib/index.js'
 
-let home, mock, baseUrl, plugin, pluginUrl, ttsCalls = 0, sttCalls = 0
+let home, mock, baseUrl, plugin, pluginUrl, ttsCalls = 0, sttCalls = 0, lastSttBody = ''
 const routes = new Map()
 const listeners = new Map()
 const cleanups = []
@@ -19,7 +19,7 @@ before(async () => {
   mock = createServer(async (req, res) => {
     if (req.url === '/v1/audio/transcriptions') {
       sttCalls += 1
-      await readBody(req)
+      lastSttBody = (await readBody(req)).toString('latin1')
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ text: '打开计算器' }))
       return
@@ -114,9 +114,9 @@ test('config starts empty, then settings save, mask keys, and presets load', asy
   assert.ok(cfg.data.presets.length >= 3)
   const saved = await json('POST', '/settings', {
     providers: [{ id: 'mock', name: 'Mock', protocol: 'openai',
-      stt: { baseUrl, model: 'mock-stt', apiKey: 'sk-mock-secret' },
+      stt: { baseUrl, model: 'mock-stt', apiKey: 'sk-mock-secret', language: 'zh' },
       tts: { baseUrl, model: 'mock-tts', voice: 'alloy', apiKey: 'sk-mock-secret' } }],
-    sttProviderId: 'mock', ttsProviderId: 'mock', behavior: { silenceMs: 900 },
+    sttProviderId: 'mock', ttsProviderId: 'mock', behavior: { silenceMs: 900, language: 'en' },
   })
   assert.equal(saved.status, 200)
   assert.equal(saved.data.settings.providers[0].stt.hasKey, true)
@@ -134,6 +134,7 @@ test('STT and TTS preview proxy to the configured cloud provider', async () => {
   assert.equal(stt.status, 200)
   assert.equal(stt.data.text, '打开计算器')
   assert.equal(sttCalls, 1)
+  assert.match(lastSttBody, /name="language"\r\n\r\nzh/, 'provider language should override the global default')
   const tts = await fetch(`${pluginUrl}/tts`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: '你好' }) })
   assert.equal(tts.status, 200)
   assert.equal(tts.headers.get('content-type'), 'audio/mpeg')

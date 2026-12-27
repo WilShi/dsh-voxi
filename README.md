@@ -10,7 +10,7 @@ Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your
 
 - **Both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) are ordinary cloud API calls to the providers you configure. There is no bundled STT or TTS model and no vendor lock-in.
 - **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
-- **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays can stop playback and cancel the running turn.
+- **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays stops playback immediately; once transcribed, the instruction is delivered according to your interrupt mode (`cancel` cancels the running task, `steer` injects into it, `queue` waits).
 - **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
 - **Keys stay on the host.** API keys are stored only in `~/.dsh/cloud-voice/settings.json` (owner-only permissions), never returned to the browser. All HTTP/SSE routes use DSH's authenticated WebServer routes (default `required` policy).
 
@@ -99,13 +99,13 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 | Spoken stop commands | on | Saying `停止朗读` / `stop reading` stops playback; `停止任务` / `停止` / `stop` / `cancel` cancels the running turn. |
 | Live captions | off | While you speak, periodically send the growing recording to STT to show partial text. Each partial is an extra billed STT request. |
 | Wake word | empty | If set, only transcripts starting with the wake phrase are processed. This is text-prefix matching after cloud transcription, not a local wake-word engine; idle audio is still sent to your STT provider. |
-| Recognition language | `zh` | Sent as the STT `language` field when not `auto`. |
+| Recognition language | `zh` | Sent as the STT `language` field when not `auto`. A provider's own language field overrides this default; providers that do not accept a language field (e.g. SiliconFlow) omit it entirely. |
 
 ## Using voice mode
 
 - **Talk:** click the microphone button to the right of the composer. The status bar shows *Listening… / Hearing you… / Transcribing… / Thinking… / Speaking…*. Speak; a pause ends the utterance; the transcript is sent automatically.
-- **Interrupt by voice:** while the assistant is reading, start speaking (`auto` barge-in) to stop playback and cancel a still-running turn. The sentence you spoke is then transcribed and sent as the next instruction. With speakers, use `manual` mode and the **Stop speaking** button or `Esc`.
-- **Interrupt while working:** while the assistant is thinking or running tools, speak a new instruction. It is handled according to **Interrupt mode while busy**; `steer` is injected at the next step and does not abort an in-flight tool call.
+- **Interrupt by voice:** while the assistant is reading, start speaking (`auto` barge-in) to stop playback immediately. The sentence you spoke is then transcribed and delivered using **Interrupt mode while busy** (`cancel` cancels the running turn before sending, `steer` injects into the running turn, `queue` waits). Say `停止朗读` / `stop reading` to stop audio without cancelling the task. With speakers, use `manual` mode and the **Stop speaking** button or `Esc`.
+- **Interrupt while working:** while the assistant is thinking or running tools, speak a new instruction. It is handled according to **Interrupt mode while busy**; `steer` is injected at the next step and does not abort an in-flight tool call. Note that auto barge-in follows the same mode: choosing `steer`/`queue` does not cancel a running task just because playback is interrupted.
 - **Stop:** click the microphone again, click **End voice**, or press `Esc` when not speaking. **Stop task** cancels the active turn; **Stop speaking** only stops audio.
 - **Wake word:** with a wake word configured, say it together with your command (e.g. “小云，打开计算器”). The prefix is stripped before sending.
 

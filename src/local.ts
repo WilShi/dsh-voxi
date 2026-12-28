@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { fork, type ChildProcess } from 'node:child_process'
 import { ProviderRequestError } from './providers.ts'
 
-export type LocalEngineId = 'sensevoice' | 'paraformer' | 'vits'
+export type LocalEngineId = 'sensevoice' | 'paraformer' | 'vits' | 'melo'
 export type LocalModelPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'error'
 
 export interface LocalModelFileSpec { name: string; size: number; sha256?: string }
@@ -50,6 +50,15 @@ const PARAFORMER_FILES: LocalModelFileSpec[] = [
   { name: 'tokens.txt', size: 75352, sha256: '4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa' },
 ]
 
+const MELO_FILES: LocalModelFileSpec[] = [
+  { name: 'model.int8.onnx', size: 53517430, sha256: 'f085f5079e05f039b800aeb542f5253c26a303211b0c6465d0d9387977855a63' },
+  { name: 'lexicon.txt', size: 6837671, sha256: '7236884b02435ac5d10cf69b4be40a61b45aa676b5300f0e412f185748fee528' },
+  { name: 'tokens.txt', size: 655, sha256: 'd18664a7e12bd7ea1022ddaf951e534e136815016c5a809d6b64156bffb4369d' },
+  { name: 'date.fst', size: 59154, sha256: 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718' },
+  { name: 'phone.fst', size: 88630, sha256: '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7' },
+  { name: 'number.fst', size: 64482, sha256: '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd' },
+]
+
 function sumBytes(files: LocalModelFileSpec[]): number { return files.reduce((n, f) => n + f.size, 0) }
 
 export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
@@ -69,10 +78,17 @@ export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
   },
   vits: {
     id: 'vits', label: 'VITS 中文朗读',
-    description: 'sherpa-onnx VITS 中文语音合成模型（vits-zh-ll，约 116 MB，5 个说话人），离线可用。',
+    description: 'sherpa-onnx VITS 中文语音合成模型（vits-zh-ll，约 116 MB，5 个说话人），多音色离线可用。',
     repo: 'csukuangfj/sherpa-onnx-vits-zh-ll',
     revision: '7ddf37bcacf05ed56afee360d96835be633a5265',
     files: VITS_FILES, bytes: sumBytes(VITS_FILES),
+  },
+  melo: {
+    id: 'melo', label: 'MeloTTS 中英朗读（轻量）',
+    description: 'MeloTTS 中英双语离线语音合成（int8 ONNX，约 61 MB，默认女声），上游 MIT 许可，体积更小。',
+    repo: 'csukuangfj/vits-melo-tts-zh_en',
+    revision: 'a0d5c6a264c0ef92d70d8661d8cc502d79627cd6',
+    files: MELO_FILES, bytes: sumBytes(MELO_FILES),
   },
 }
 
@@ -441,10 +457,13 @@ export class LocalSpeech {
   }
 
   private enginePaths(engine: LocalEngineId, dir: string): Record<string, string> {
-    if (engine === 'vits') {
+    if (engine === 'vits' || engine === 'melo') {
       const fst = (name: string): string => { const p = join(dir, name); return existsSync(p) ? p : '' }
+      const full = join(dir, 'model.onnx')
+      const int8 = join(dir, 'model.int8.onnx')
+      const model = existsSync(full) ? full : int8
       return {
-        model: join(dir, 'model.onnx'), lexicon: join(dir, 'lexicon.txt'), tokens: join(dir, 'tokens.txt'),
+        model, lexicon: join(dir, 'lexicon.txt'), tokens: join(dir, 'tokens.txt'),
         date: fst('date.fst'), phone: fst('phone.fst'), number: fst('number.fst'),
       }
     }
@@ -457,8 +476,9 @@ export class LocalSpeech {
   private checkCustomDir(engine: LocalEngineId, modelDir: string): string {
     const dir = this.resolveDir(modelDir)
     const missing: string[] = []
-    if (engine === 'vits') {
-      for (const f of ['model.onnx', 'lexicon.txt', 'tokens.txt']) if (!existsSync(join(dir, f))) missing.push(f)
+    if (engine === 'vits' || engine === 'melo') {
+      if (!existsSync(join(dir, 'model.onnx')) && !existsSync(join(dir, 'model.int8.onnx'))) missing.push('model.onnx 或 model.int8.onnx')
+      for (const f of ['lexicon.txt', 'tokens.txt']) if (!existsSync(join(dir, f))) missing.push(f)
     } else {
       if (!existsSync(join(dir, 'model.int8.onnx')) && !existsSync(join(dir, 'model.onnx'))) missing.push('model.int8.onnx')
       if (!existsSync(join(dir, 'tokens.txt'))) missing.push('tokens.txt')
@@ -478,7 +498,7 @@ export class LocalSpeech {
     const key = `${id}:${dir}`
     const existing = this.workers.get(key)
     if (existing) return existing
-    const worker = new EngineWorker(id, this.workerScript, this.enginePaths(id, dir))
+    const worker = new EngineWorker(id === 'melo' ? 'vits' : id, this.workerScript, this.enginePaths(id, dir))
     this.workers.set(key, worker)
     return worker
   }
@@ -491,12 +511,13 @@ export class LocalSpeech {
     return String(result?.text || '').trim()
   }
 
-  /** Synthesize one sentence with local VITS and return a WAV file. */
-  async synthesize(text: string, opts: { voice?: string; speed?: number; signal?: AbortSignal; modelDir?: string } = {}): Promise<{ audio: Buffer; mime: string }> {
-    const dir = this.assertReady('vits', opts.modelDir)
-    const sid = vitsSpeakerSid(opts.voice)
+  /** Synthesize one sentence with a local VITS-family model (VITS zh-ll or MeloTTS) and return a WAV file. */
+  async synthesize(text: string, opts: { engine?: 'vits' | 'melo'; voice?: string; speed?: number; signal?: AbortSignal; modelDir?: string } = {}): Promise<{ audio: Buffer; mime: string }> {
+    const engine = opts.engine || 'vits'
+    const dir = this.assertReady(engine, opts.modelDir)
+    const sid = engine === 'melo' ? 0 : vitsSpeakerSid(opts.voice)
     const speed = Math.min(2, Math.max(0.5, Number(opts.speed ?? 1) || 1))
-    const result = await this.workerFor('vits', dir).request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
+    const result = await this.workerFor(engine, dir).request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
     const audio = Buffer.from(result?.wav as Uint8Array)
     if (!audio.length) throw new ProviderRequestError('本地语音合成返回了空音频', undefined, 'empty_result')
     return { audio, mime: 'audio/wav' }

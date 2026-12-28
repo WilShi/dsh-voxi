@@ -88,11 +88,17 @@
 
 ### `local-vits` — 内置离线中文语音合成
 
+### `local-melo` — 内置轻量中英双语语音合成
+
+在同一个 VITS 子进程中运行 MeloTTS `vits-melo-tts-zh_en` int8 ONNX（单女声，44.1 kHz）。固定文件：`model.int8.onnx`（53,517,430 字节）、`lexicon.txt`、`tokens.txt`、`date.fst`、`phone.fst`、`number.fst`，合计约 **61 MB**，来自 `csukuangfj/vits-melo-tts-zh_en`。上游 MeloTTS 使用 MIT 许可（Copyright © 2024 MyShell.ai）；再分发前请核对转换模型的模型卡。准备：`POST /cloud-voice/models/prepare`（`{ "engine": "melo" }`）。语速限制在 0.5–2.0。
+
+### `local-vits` — 内置离线中文语音合成（多音色）
+
 在同类子进程中运行 VITS `sherpa-onnx-vits-zh-ll`。模型文件（`model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst`）固定到 `csukuangfj/sherpa-onnx-vits-zh-ll` 的修订版本，下载后校验 SHA-256，缓存在 `$DSH_HOME/cloud-voice/models/vits/`。TTS 的 `voice` 字段接受说话人编号（`0`–`4`）、英文名（`suyingxue`、`gunian`、`fushiyu`、`bingjiao`、`bazong`）或中文名（`素映雪`、`顾念`、`傅斯遇`、`冰娇`、`霸总`）；`speed` 限制在 0.5–2.0。合成返回 24 kHz 16-bit 单声道 WAV，和其他 TTS 音频一样流式发给浏览器。准备模型：`POST /cloud-voice/models/prepare`（`{ "engine": "vits" }`）。
 
 环境变量：`DSH_CLOUD_VOICE_MODELS` 可修改模型根目录；`DSH_CLOUD_VOICE_MODEL_MIRROR` 可设置逗号分隔的下载源（默认先探测 `huggingface.co`，再探测 `hf-mirror.com`）。子进程崩溃、请求超时或被取消时会被结束，并在下一次请求时重新拉起。
 
-**使用自定义模型文件（`modelDir`）**：两个本地 STT 协议与 `local-vits` 都支持可选的 `modelDir`（设置卡片中的 **自定义模型目录**）。填写后插件直接使用该目录，不会下载或校验自己的模型副本。STT 目录需要对应 SenseVoice / Paraformer 格式的 `model.int8.onnx`（或 `model.onnx`）与 `tokens.txt`；VITS 目录需要 `model.onnx`、`lexicon.txt`、`tokens.txt`，可选 `date.fst`、`phone.fst`、`number.fst`。缺少必需文件时会在启动子进程前返回 `invalid_model_dir`。
+**使用自定义模型文件（`modelDir`）**：本地 STT 协议与两个本地 TTS 协议（`local-vits`、`local-melo`）都支持可选的 `modelDir`（设置卡片中的 **自定义模型目录**）。填写后插件直接使用该目录，不会下载或校验自己的模型副本。STT 目录需要对应 SenseVoice / Paraformer 格式的 `model.int8.onnx`（或 `model.onnx`）与 `tokens.txt`；MeloTTS / VITS 目录需要 `model.onnx`（或 `model.int8.onnx`）、`lexicon.txt`、`tokens.txt`，可选 `date.fst`、`phone.fst`、`number.fst`。缺少必需文件时会在启动子进程前返回 `invalid_model_dir`。
 
 ### OpenAI 兼容的本地服务
 

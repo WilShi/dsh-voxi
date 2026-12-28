@@ -2,16 +2,17 @@
 
 ## 0.2.0 — 2026-12-28
 
-- Local models alongside cloud providers (all downloads are optional and user-triggered):
+- Local models alongside cloud providers — **all downloads are optional and user-triggered**:
   - **Lightweight local STT**: Paraformer-zh-small int8 ONNX (~78 MB) via `sherpa-onnx-node`, Chinese-focused and quick to start; new `local-paraformer` protocol and preset.
-  - **High-accuracy local STT**: SenseVoiceSmall int8 ONNX (~239 MB), Chinese/English/Japanese/Korean/Cantonese with punctuation; `local-sensevoice` protocol and preset.
-  - **Local Chinese TTS**: VITS `sherpa-onnx-vits-zh-ll` (~116 MB, 5 speakers), `local-vits` protocol and preset.
-  - Models are SHA-256 verified, cached under `$DSH_HOME/cloud-voice/models/`, and run in a forked worker so the DSH host stays responsive. Nothing downloads until the user clicks **Download and prepare local model** (or calls `POST /cloud-voice/models/prepare`).
+  - **High-accuracy local STT (optional)**: SenseVoiceSmall int8 ONNX (~239 MB), Chinese/English/Japanese/Korean/Cantonese with punctuation; `local-sensevoice` protocol and preset.
+  - **Lightweight local TTS**: MeloTTS `vits-melo-tts-zh_en` int8 (~61 MB, one female voice, Chinese + English, upstream MIT), `local-melo` protocol and preset.
+  - **Multi-voice local TTS (optional)**: VITS `sherpa-onnx-vits-zh-ll` (~116 MB, 5 Chinese speakers), `local-vits` protocol and preset.
+  - A lightweight local pair (Paraformer + MeloTTS) is ~139 MB. Nothing is downloaded until the user clicks **Download and prepare local model** (or calls `POST /cloud-voice/models/prepare`); models are SHA-256 verified and cached under `$DSH_HOME/cloud-voice/models/`.
   - **Bring your own models**: every built-in local provider accepts a `modelDir` / **Custom model directory**; files are used directly without any plugin download or hash check. Local OpenAI-compatible Whisper (whisper.cpp / faster-whisper / LocalAI) and Kokoro (Kokoro-FastAPI / LocalAI) server presets are also included.
-  - Settings page: Local models section with optional download/verify buttons, live progress, voice/speed selection, and a custom model directory field.
-  - New Host routes `GET /cloud-voice/models` and `POST /cloud-voice/models/prepare`.
+  - Local inference runs in a forked worker so the DSH host stays responsive; workers are killed/respawned after crashes, timeouts or aborts.
+  - New Host routes `GET /cloud-voice/models` and `POST /cloud-voice/models/prepare`; settings page shows optional download/verify buttons, live progress, voice/speed selection and a custom model directory field.
 - All 8 cloud presets and 4 protocols from 0.1.0 remain unchanged.
-- Tests: 39 Node tests; real local round-trips verified separately via `npm run test:local` (VITS synthesis → SenseVoice and Paraformer transcription; custom model directory included).
+- Tests: 39 Node tests; real local round-trips verified separately via `npm run test:local` (MeloTTS/VITS synthesis → Paraformer/SenseVoice transcription; custom model directory included).
 
 ## 0.1.0 — 2026-12-27
 

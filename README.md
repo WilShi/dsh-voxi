@@ -8,7 +8,7 @@ Bring your own cloud speech providers **or run local models** with DeepSeek Harn
 
 ## Why this plugin
 
-- **Cloud or local, both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) can call the cloud providers you configure (OpenAI-compatible plus dedicated MiMo / MiniMax / ElevenLabs adapters), or run **built-in offline models** — lightweight Paraformer-small or high-accuracy SenseVoice for recognition, and VITS Chinese for speech — with no Python and no server to manage. **Local downloads are always optional**: you can also point the plugin at your own model directory or a self-hosted server.
+- **Cloud or local, both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) can call the cloud providers you configure (OpenAI-compatible plus dedicated MiMo / MiniMax / ElevenLabs adapters), or run **built-in offline models** — lightweight Paraformer-small or high-accuracy SenseVoice for recognition, and lightweight MeloTTS (Chinese + English) or multi-voice VITS Chinese for speech — with no Python and no server to manage. **Local downloads are always optional**: you can also point the plugin at your own model directory or a self-hosted server.
 - **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
 - **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays stops playback immediately; once transcribed, the instruction is delivered according to your interrupt mode (`cancel` cancels the running task, `steer` injects into it, `queue` waits).
 - **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
@@ -20,7 +20,7 @@ Bring your own cloud speech providers **or run local models** with DeepSeek Harn
 - Node.js 22+ on the DSH host.
 - A microphone and a Chromium-based browser context with Web Audio / `getUserMedia` / `EventSource` (the shipped DSH Desktop and Web UI qualify).
 - For cloud speech: at least one **OpenAI-compatible** (or built-in MiMo / MiniMax / ElevenLabs) provider for STT and/or TTS.
-- For built-in local speech: **nothing is downloaded automatically**. Optional downloads are Paraformer-small ~78 MB (lightweight STT), SenseVoiceSmall ~239 MB (high-accuracy STT) and VITS ~116 MB (Chinese TTS); a lightweight STT+TTS pair is ~194 MB. You also need a few free CPU cores and the platform binary that `sherpa-onnx-node` installs automatically (macOS arm64/x64, Linux x64/arm64, Windows x64/arm64). No Python or compiler is required. You can skip all downloads and use cloud providers, your own model directory, or a self-hosted server instead. Only macOS arm64 has been tested end to end.
+- For built-in local speech: **nothing is downloaded automatically**. Optional downloads are Paraformer-small ~78 MB (lightweight STT), SenseVoiceSmall ~239 MB (high-accuracy STT), MeloTTS ~61 MB (lightweight Chinese + English TTS) and VITS ~116 MB (multi-voice Chinese TTS); the lightweight STT+TTS pair (Paraformer + MeloTTS) is ~139 MB. You also need a few free CPU cores and the platform binary that `sherpa-onnx-node` installs automatically (macOS arm64/x64, Linux x64/arm64, Windows x64/arm64). No Python or compiler is required. You can skip all downloads and use cloud providers, your own model directory, or a self-hosted server instead. Only macOS arm64 has been tested end to end.
 
 ## Install
 
@@ -53,7 +53,7 @@ dsh plugin --profile desktop add "$(pwd)"
 ## Setup
 
 1. Open **Settings → 云语音 (Cloud voice)**. Presets are grouped into **Local models** and **Cloud providers**.
-2. Add a preset. For built-in local speech choose **本地 Paraformer 轻量识别** (lightweight, ~78 MB) or **本地 SenseVoice 高精度识别** (~239 MB) and/or **本地 VITS 中文朗读** (~116 MB); for cloud choose OpenAI / SiliconFlow / Groq / etc., or **Custom provider**. For local Whisper/Kokoro servers choose the matching local-server preset.
+2. Add a preset. For built-in local speech choose **本地 Paraformer 轻量识别** (lightweight, ~78 MB) or **本地 SenseVoice 高精度识别** (~239 MB) and/or **本地 MeloTTS 中英朗读（轻量）** (~61 MB) or **本地 VITS 中文朗读（多音色）** (~116 MB); for cloud choose OpenAI / SiliconFlow / Groq / etc., or **Custom provider**. For local Whisper/Kokoro servers choose the matching local-server preset.
 3. For cloud providers fill in the endpoint, model, voice and API key. Leave the key blank when saving again to keep the stored key; tick **Clear saved API key** to remove it. For built-in local models you have two choices: (a) fill **Custom model directory** with your own sherpa-onnx model files and skip downloading entirely, or (b) leave it blank, click **Download and prepare local model (optional)** and wait for the progress bar (files are SHA-256 verified). Nothing is downloaded unless you click.
 4. Pick the default **STT** and **TTS** providers and click **Save settings**. Use **Preview saved TTS** to check the saved TTS configuration.
 5. Open any conversation. A microphone button appears to the right of the composer. Click it, allow microphone access, and talk. Click it again (or press `Esc`) to leave voice mode.
@@ -64,19 +64,20 @@ Provider changes apply to the next request. Conversation-behavior changes (VAD t
 
 ### Local models
 
-Three models are built in and managed by the plugin (no Python, no external server). **All downloads are opt-in** and happen only when you click the download button:
+Four models are built in and managed by the plugin (no Python, no external server). **All downloads are opt-in** and happen only when you click the download button:
 
 | Preset | Protocol | Engine | Download | Notes |
 |---|---|---|---|---|
 | 本地 Paraformer 轻量识别（内置） | `local-paraformer` | Paraformer-zh-small int8 ONNX via `sherpa-onnx-node` | ~78 MB, 2 files | **Lightweight default for Chinese** offline STT; small download and quick startup; returns text without punctuation |
 | 本地 SenseVoice 高精度识别（内置） | `local-sensevoice` | SenseVoiceSmall int8 ONNX via `sherpa-onnx-node` | ~239 MB, 2 files | Higher-accuracy offline STT for Chinese / English / Japanese / Korean / Cantonese with punctuation; auto language detection |
-| 本地 VITS 中文朗读（内置合成） | `local-vits` | VITS `sherpa-onnx-vits-zh-ll` | ~116 MB, 7 files | Offline Chinese TTS; speakers `suyingxue` (素映雪), `gunian` (顾念), `fushiyu` (傅斯遇), `bingjiao` (冰娇), `bazong` (霸总); speed 0.5–2.0 |
+| 本地 MeloTTS 中英朗读（轻量） | `local-melo` | MeloTTS `vits-melo-tts-zh_en` int8 ONNX | ~61 MB, 6 files | **Lightweight default TTS**; offline Chinese + English with one female voice (44.1 kHz); upstream MIT licence |
+| 本地 VITS 中文朗读（多音色） | `local-vits` | VITS `sherpa-onnx-vits-zh-ll` | ~116 MB, 7 files | Multi-voice offline Chinese TTS; speakers `suyingxue` (素映雪), `gunian` (顾念), `fushiyu` (傅斯遇), `bingjiao` (冰娇), `bazong` (霸总); speed 0.5–2.0 |
 
-A lightweight local pair (Paraformer + VITS) is about **194 MB**; Paraformer was chosen over SenseVoice as the light STT option because it is roughly one third of the size while keeping good Chinese accuracy for everyday commands. Pick SenseVoice instead when you want punctuation and multilingual support.
+A lightweight local pair (**Paraformer + MeloTTS**) is about **139 MB**; Paraformer was chosen over SenseVoice as the light STT option because it is roughly one third of the size while keeping good Chinese accuracy for everyday commands, and MeloTTS int8 is roughly half the size of VITS with Chinese + English support under an MIT licence. Pick SenseVoice for punctuation and multilingual STT, and VITS zh-ll when you want multiple Chinese voices. None of them is downloaded unless you ask.
 
 Models are downloaded on demand from pinned Hugging Face revisions (with `hf-mirror.com` as fallback), SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/` (`$DSH_CLOUD_VOICE_MODELS` overrides the root; `$DSH_CLOUD_VOICE_MODEL_MIRROR` overrides the download origin). Inference runs in a forked worker process so the DSH host stays responsive, and local audio/text never leaves the machine. Re-enter voice mode after preparing a model so the next request picks it up.
 
-**Bring your own local model files:** each built-in local provider has a **Custom model directory** field (`modelDir`). When set, the plugin uses those files directly and does not download or hash-check its own copy. For STT the directory must contain `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for SenseVoice or Paraformer; for VITS it must contain `model.onnx`, `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. Model weights are published by their upstream projects; check their licences before redistribution or commercial use.
+**Bring your own local model files:** each built-in local provider has a **Custom model directory** field (`modelDir`). When set, the plugin uses those files directly and does not download or hash-check its own copy. For STT the directory must contain `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for SenseVoice or Paraformer; for MeloTTS / VITS it must contain `model.onnx` (or `model.int8.onnx`), `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. Model weights are published by their upstream projects; check their licences before redistribution or commercial use.
 
 Local **servers** are supported too via the OpenAI-compatible adapter: **本地 Whisper 服务** (e.g. whisper.cpp / faster-whisper / LocalAI at `http://127.0.0.1:8000/v1`) and **本地 Kokoro 服务** (Kokoro-FastAPI / LocalAI at `http://127.0.0.1:8880/v1`). The plugin does not manage those servers; edit Base URL, model and voice to match yours.
 
@@ -141,8 +142,8 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 ## Known limitations
 
 - Cloud STT is endpoint-based (one request per utterance); only the optional live-caption mode issues repeated partial requests. First-audio latency depends on your provider.
-- Built-in local models run on CPU in a worker process: the first request loads the model (a few seconds), and generation speed depends on your machine. Built-in VITS reads Chinese (plus some English words); SenseVoice auto-detects its supported languages while Paraformer is Chinese-focused and does not add punctuation. For lower latency or other languages use a cloud provider or a local OpenAI-compatible server.
-- Local model downloads happen only when you request them (Paraformer ~78 MB, SenseVoice ~239 MB, VITS ~116 MB) and require network access to Hugging Face or hf-mirror.com. Offline installs can pre-populate `$DSH_HOME/cloud-voice/models/` or use custom model directories.
+- Built-in local models run on CPU in a worker process: the first request loads the model (a few seconds), and generation speed depends on your machine. MeloTTS reads Chinese + English with one female voice; VITS zh-ll offers five Chinese voices; SenseVoice auto-detects its supported languages while Paraformer is Chinese-focused and does not add punctuation. For lower latency or other languages use a cloud provider or a local OpenAI-compatible server.
+- Local model downloads happen only when you request them (Paraformer ~78 MB, SenseVoice ~239 MB, MeloTTS ~61 MB, VITS ~116 MB) and require network access to Hugging Face or hf-mirror.com. Offline installs can pre-populate `$DSH_HOME/cloud-voice/models/` or use custom model directories.
 - Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
 - `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
 - Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.

@@ -119,8 +119,15 @@ export const PRESETS: ProviderPreset[] = [
     stt: { baseUrl: '', model: 'sensevoice-small', language: 'zh' },
   },
   {
+    id: 'local-melo',
+    name: '本地 MeloTTS 中英朗读（轻量）',
+    protocol: 'local-melo',
+    description: '插件内置轻量合成：MeloTTS 中英双语 int8（约 61 MB，默认女声，MIT 许可）。首次使用需点击下载；也可以填写自己的模型目录或连接本地 TTS 服务。',
+    tts: { baseUrl: '', model: 'melo-tts-zh_en', voice: 'default', responseFormat: 'wav', speed: 1 },
+  },
+  {
     id: 'local-vits',
-    name: '本地 VITS 中文朗读（内置合成）',
+    name: '本地 VITS 中文朗读（多音色）',
     protocol: 'local-vits',
     description: '插件内置本地合成：VITS 中文模型 vits-zh-ll（约 116 MB，含 5 个说话人）。首次使用需点击下载；也可以填写自己的 VITS 模型目录或连接本地 TTS 服务。',
     tts: { baseUrl: '', model: 'vits-zh-ll', voice: 'suyingxue', responseFormat: 'wav', speed: 1 },

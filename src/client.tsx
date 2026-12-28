@@ -766,7 +766,7 @@ export function VoiceSettingsView(): React.ReactElement {
     try {
       const res = await postJson('/models/prepare', { engine })
       if (res?.model) setModelInfo((prev) => ({ ...prev, models: prev.models.map((m: any) => (m.engine === engine ? res.model : m)) }))
-      const label = engine === 'sensevoice' ? T('SenseVoice 高精度识别', 'SenseVoice (high accuracy)', lang) : engine === 'paraformer' ? T('Paraformer 轻量识别', 'Paraformer (lightweight)', lang) : T('VITS 中文朗读', 'VITS Chinese TTS', lang)
+      const label = engine === 'sensevoice' ? T('SenseVoice 高精度识别', 'SenseVoice (high accuracy)', lang) : engine === 'paraformer' ? T('Paraformer 轻量识别', 'Paraformer (lightweight)', lang) : engine === 'melo' ? T('MeloTTS 轻量中英朗读', 'MeloTTS (lightweight zh/en)', lang) : T('VITS 多音色中文朗读', 'VITS Chinese TTS', lang)
       setStatus({ kind: 'info', text: T(`开始下载本地模型（${label}）…`, `Downloading local model (${label})…`, lang) })
       void loadModels()
     } catch (e) {
@@ -777,7 +777,7 @@ export function VoiceSettingsView(): React.ReactElement {
   const renderEndpoint = (p: any, kind: 'stt' | 'tts'): React.ReactNode => {
     const ep = p[kind]
     if (!ep) return null
-    const localEngine = p.protocol === 'local-sensevoice' ? 'sensevoice' : p.protocol === 'local-paraformer' ? 'paraformer' : p.protocol === 'local-vits' ? 'vits' : null
+    const localEngine = p.protocol === 'local-sensevoice' ? 'sensevoice' : p.protocol === 'local-paraformer' ? 'paraformer' : p.protocol === 'local-vits' ? 'vits' : p.protocol === 'local-melo' ? 'melo' : null
     if (localEngine) {
       const model = modelInfo.models.find((m: any) => m.engine === localEngine)
       const installed = Boolean(model?.installed)
@@ -792,7 +792,7 @@ export function VoiceSettingsView(): React.ReactElement {
           <div className="dshcv-section-title" style={{ marginTop: 4 }}>
             {kind === 'stt'
               ? (p.protocol === 'local-paraformer' ? T('内置本地语音识别（Paraformer 轻量）', 'Built-in local STT (Paraformer, lightweight)', lang) : T('内置本地语音识别（SenseVoice 高精度）', 'Built-in local STT (SenseVoice, high accuracy)', lang))
-              : T('内置本地语音合成（VITS 中文朗读）', 'Built-in local TTS (VITS Chinese)', lang)}
+              : (p.protocol === 'local-melo' ? T('内置本地语音合成（MeloTTS 轻量中英）', 'Built-in local TTS (MeloTTS, lightweight zh/en)', lang) : T('内置本地语音合成（VITS 多音色）', 'Built-in local TTS (VITS, multiple voices)', lang))}
             {' '}<span className="dshcv-tag">{customDir ? T('使用自定义模型目录', 'Custom model directory', lang) : installed ? T('模型已就绪', 'Model ready', lang) : T('需要下载模型（可选）', 'Download optional', lang)}</span>
           </div>
           <div className="dshcv-hint">{model?.description || T('本地模型首次使用前需要下载。', 'The local model must be downloaded before first use.', lang)}</div>
@@ -808,12 +808,19 @@ export function VoiceSettingsView(): React.ReactElement {
               </div>
             ) : (
               <>
-                <div className="dshcv-field">
-                  <label>{T('说话人', 'Speaker', lang)}</label>
-                  <select className="dshcv-select" value={ep.voice || 'suyingxue'} onChange={(e) => updateEndpoint(p.id, kind, 'voice', e.target.value)}>
-                    {(modelInfo.voices.length ? modelInfo.voices : [{ id: 'suyingxue', label: '素映雪' }]).map((v: any) => <option key={v.id} value={v.id}>{v.label} ({v.id})</option>)}
-                  </select>
-                </div>
+                {p.protocol === 'local-melo' ? (
+                  <div className="dshcv-field">
+                    <label>{T('声音', 'Voice', lang)}</label>
+                    <input className="dshcv-input" value={T('默认女声（中英双语）', 'Default female voice (Chinese + English)', lang)} disabled />
+                  </div>
+                ) : (
+                  <div className="dshcv-field">
+                    <label>{T('说话人', 'Speaker', lang)}</label>
+                    <select className="dshcv-select" value={ep.voice || 'suyingxue'} onChange={(e) => updateEndpoint(p.id, kind, 'voice', e.target.value)}>
+                      {(modelInfo.voices.length ? modelInfo.voices : [{ id: 'suyingxue', label: '素映雪' }]).map((v: any) => <option key={v.id} value={v.id}>{v.label} ({v.id})</option>)}
+                    </select>
+                  </div>
+                )}
                 <div className="dshcv-field" style={{ flex: '0 1 110px' }}>
                   <label>{T('语速', 'Speed', lang)}</label>
                   <input className="dshcv-input" type="number" step="0.05" min="0.5" max="2" value={ep.speed ?? 1} onChange={(e) => updateEndpoint(p.id, kind, 'speed', Number(e.target.value) || 1)} />
@@ -824,7 +831,7 @@ export function VoiceSettingsView(): React.ReactElement {
           <div className="dshcv-row" style={{ marginTop: 8 }}>
             <div className="dshcv-field" style={{ flex: '1 1 340px' }}>
               <label>{T('自定义模型目录（可选；留空则使用插件下载的内置模型）', 'Custom model directory (optional; blank = plugin-managed model)', lang)}</label>
-              <input className="dshcv-input" value={ep.modelDir || ''} spellCheck={false} placeholder={kind === 'stt' ? '~/models/sensevoice' : '~/models/vits-zh-ll'} onChange={(e) => updateEndpoint(p.id, kind, 'modelDir', e.target.value)} />
+              <input className="dshcv-input" value={ep.modelDir || ''} spellCheck={false} placeholder={kind === 'stt' ? '~/models/sensevoice' : (p.protocol === 'local-melo' ? '~/models/melo-tts' : '~/models/vits-zh-ll')} onChange={(e) => updateEndpoint(p.id, kind, 'modelDir', e.target.value)} />
             </div>
           </div>
           {customDir ? (
@@ -960,7 +967,7 @@ export function VoiceSettingsView(): React.ReactElement {
       {draft && (
         <>
           <div className="dshcv-section-title">{T('本地模型', 'Local models', lang)}</div>
-          <div className="dshcv-hint">{T('本地模型全部为可选：不下载也能直接使用云端或自建服务。内置轻量识别 Paraformer（约 78 MB）、高精度识别 SenseVoice（约 239 MB）与中文朗读 VITS（约 116 MB），只有点击下载时才会联网获取；也可以填写自己的模型目录，或连接本机 Whisper / Kokoro 服务。', 'All local models are optional: you can use cloud or self-hosted services without downloading anything. Built-in options are lightweight Paraformer STT (~78 MB), high-accuracy SenseVoice STT (~239 MB) and VITS Chinese TTS (~116 MB); nothing is downloaded until you click. You can also point to your own model directory or connect local Whisper / Kokoro servers.', lang)}</div>
+          <div className="dshcv-hint">{T('本地模型全部为可选：不下载也能直接使用云端或自建服务。内置轻量识别 Paraformer（约 78 MB）、高精度识别 SenseVoice（约 239 MB）、轻量中英朗读 MeloTTS（约 61 MB）与多音色朗读 VITS（约 116 MB）；轻量组合约 139 MB。只有点击下载时才会联网获取；也可以填写自己的模型目录，或连接本机 Whisper / Kokoro 服务。', 'All local models are optional: you can use cloud or self-hosted services without downloading anything. Built-in options are lightweight Paraformer STT (~78 MB), high-accuracy SenseVoice STT (~239 MB), lightweight MeloTTS zh/en (~61 MB) and multi-voice VITS (~116 MB); the lightweight pair is ~139 MB. Nothing is downloaded until you click. You can also point to your own model directory or connect local Whisper / Kokoro servers.', lang)}</div>
           <div className="dshcv-row">
             {presets.filter((pr) => pr.id.startsWith('local-')).map((pr) => {
               const exists = providers.some((p: any) => p.id === pr.id)
@@ -1002,7 +1009,7 @@ export function VoiceSettingsView(): React.ReactElement {
                 </div>
                 <div className="dshcv-field" style={{ flex: '0 1 180px' }}>
                   <label>{T('协议', 'Protocol', lang)}</label>
-                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax', 'local-paraformer': '内置本地识别（轻量）', 'local-sensevoice': '内置本地识别（高精度）', 'local-vits': '内置本地合成' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
+                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax', 'local-paraformer': '内置本地识别（轻量）', 'local-sensevoice': '内置本地识别（高精度）', 'local-vits': '内置本地合成（多音色）', 'local-melo': '内置本地合成（轻量中英）' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
                 </div>
               </div>
               {renderEndpoint(p, 'stt')}

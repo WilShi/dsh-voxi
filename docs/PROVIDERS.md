@@ -88,11 +88,17 @@ Runs SenseVoiceSmall int8 ONNX in a forked worker through `sherpa-onnx-node` (CP
 
 ### `local-vits` — built-in offline Chinese TTS
 
+### `local-melo` — built-in lightweight Chinese + English TTS
+
+Runs MeloTTS `vits-melo-tts-zh_en` int8 ONNX (single female voice, 44.1 kHz) in the same VITS worker. Pinned files: `model.int8.onnx` (53,517,430 bytes), `lexicon.txt`, `tokens.txt`, `date.fst`, `phone.fst`, `number.fst` — about **61 MB total**, from `csukuangfj/vits-melo-tts-zh_en`. Upstream MeloTTS is MIT licensed (Copyright © 2024 MyShell.ai); check the converted model card before redistribution. Preparation: `POST /cloud-voice/models/prepare` with `{ "engine": "melo" }`. Speed is clamped to 0.5–2.0.
+
+### `local-vits` — built-in offline Chinese TTS (multi-voice)
+
 Runs VITS `sherpa-onnx-vits-zh-ll` in the same kind of forked worker. Files (`model.onnx`, `lexicon.txt`, `tokens.txt`, `G_multisperaker_latest.json`, `date.fst`, `phone.fst`, `number.fst`) are pinned to `csukuangfj/sherpa-onnx-vits-zh-ll`, SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/vits/`. The TTS `voice` field accepts a speaker id (`0`–`4`), a name (`suyingxue`, `gunian`, `fushiyu`, `bingjiao`, `bazong`) or the Chinese label (`素映雪`, `顾念`, `傅斯遇`, `冰娇`, `霸总`); `speed` is clamped to 0.5–2.0. Synthesis returns a 24 kHz 16-bit mono WAV that is streamed to the browser like any other TTS audio. Preparation: `POST /cloud-voice/models/prepare` with `{ "engine": "vits" }`.
 
 Environment overrides: `DSH_CLOUD_VOICE_MODELS` changes the model root; `DSH_CLOUD_VOICE_MODEL_MIRROR` sets a comma-separated list of download origins (default probes `huggingface.co` then `hf-mirror.com`). If a worker crashes or a request times out/is cancelled, the worker is killed and respawned on the next request.
 
-**Custom model files (`modelDir`).** Both local STT providers and `local-vits` accept an optional `modelDir` (also editable as **Custom model directory** in the settings card). When set, that directory is used directly and the plugin never downloads or hash-checks its own copy. STT directories need `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for the matching SenseVoice / Paraformer format; VITS directories need `model.onnx`, `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. A missing required file produces `invalid_model_dir` before any worker starts.
+**Custom model files (`modelDir`).** Local STT providers and both local TTS providers (`local-vits`, `local-melo`) accept an optional `modelDir` (also editable as **Custom model directory** in the settings card). When set, that directory is used directly and the plugin never downloads or hash-checks its own copy. STT directories need `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for the matching SenseVoice / Paraformer format; MeloTTS / VITS directories need `model.onnx` (or `model.int8.onnx`), `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. A missing required file produces `invalid_model_dir` before any worker starts.
 
 ### OpenAI-compatible local servers
 

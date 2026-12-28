@@ -3,11 +3,11 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** Supported wire protocols. `openai` = POST {baseUrl}/audio/transcriptions and /audio/speech. */
-export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax', 'local-sensevoice', 'local-paraformer', 'local-vits'] as const
+export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax', 'local-sensevoice', 'local-paraformer', 'local-vits', 'local-melo'] as const
 export type Protocol = (typeof SUPPORTED_PROTOCOLS)[number]
 
 export function isLocalProtocol(protocol: string): boolean {
-  return protocol === 'local-sensevoice' || protocol === 'local-paraformer' || protocol === 'local-vits'
+  return protocol === 'local-sensevoice' || protocol === 'local-paraformer' || protocol === 'local-vits' || protocol === 'local-melo'
 }
 
 export interface SttConfig {

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Cloud Voice",
-    "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: configurable cloud providers, optional offline Paraformer/SenseVoice recognition and VITS Chinese speech, custom model directories, auto-send, spoken replies and voice barge-in.",
+    "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: configurable cloud providers, optional offline Paraformer/SenseVoice recognition and MeloTTS/VITS speech, custom model directories, auto-send, spoken replies and voice barge-in.",
     "detail": "docs/DETAIL.md"
   }
 }

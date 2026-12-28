@@ -269,8 +269,9 @@ export function apply(ctx: HostContext): void {
         const controller = new AbortController()
         ttsControllers.add(controller)
         try {
-          const result = provider.protocol === 'local-vits'
-            ? await localSpeech.synthesize(job.text, { voice: provider.tts.voice, speed: provider.tts.speed, modelDir: provider.tts.modelDir, signal: controller.signal })
+          const localTtsEngine = provider.protocol === 'local-vits' ? 'vits' : provider.protocol === 'local-melo' ? 'melo' : null
+          const result = localTtsEngine
+            ? await localSpeech.synthesize(job.text, { engine: localTtsEngine, voice: provider.tts.voice, speed: provider.tts.speed, modelDir: provider.tts.modelDir, signal: controller.signal })
             : await callTts(provider, job.text, { signal: controller.signal })
           if (job.sessionId !== activeVoiceSession || job.epoch !== speakEpoch) continue
           if (isSuppressed(job.sessionId, job.streamId, job.turn)) continue
@@ -486,8 +487,9 @@ export function apply(ctx: HostContext): void {
     const text = body.text.trim()
     if (text.length > MAX_TTS_PREVIEW_CHARS) throw new HttpError(400, 'text_too_long', `text must be <= ${MAX_TTS_PREVIEW_CHARS} characters`)
     const voice = typeof body.voice === 'string' && body.voice.trim() ? body.voice.trim().slice(0, 200) : undefined
-    const result = provider.protocol === 'local-vits'
-      ? await localSpeech.synthesize(text, { voice: voice || provider.tts.voice || undefined, speed: provider.tts.speed, modelDir: provider.tts.modelDir })
+    const localTtsEngine = provider.protocol === 'local-vits' ? 'vits' : provider.protocol === 'local-melo' ? 'melo' : null
+    const result = localTtsEngine
+      ? await localSpeech.synthesize(text, { engine: localTtsEngine, voice: voice || provider.tts.voice || undefined, speed: provider.tts.speed, modelDir: provider.tts.modelDir })
       : await callTts(provider, text, { voice })
     sendAudio(res, result.audio, result.mime)
   })
@@ -507,7 +509,7 @@ export function apply(ctx: HostContext): void {
     assertPost(req)
     const body = requireRecord(await readJson(req))
     const engine = body.engine
-    if (engine !== 'sensevoice' && engine !== 'paraformer' && engine !== 'vits') throw new HttpError(400, 'bad_engine', 'engine must be sensevoice, paraformer or vits')
+    if (engine !== 'sensevoice' && engine !== 'paraformer' && engine !== 'vits' && engine !== 'melo') throw new HttpError(400, 'bad_engine', 'engine must be sensevoice, paraformer, vits or melo')
     void localSpeech.prepare(engine).catch(() => {})
     sendJson(res, 200, { ok: true, model: localSpeech.modelStatus(engine) })
   })

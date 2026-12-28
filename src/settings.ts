@@ -114,7 +114,10 @@ export function defaultSettings(): Settings {
 }
 
 export function settingsFilePath(home: string = process.env.DSH_HOME || join(homedir(), '.dsh')): string {
-  return join(home, 'cloud-voice', 'settings.json')
+  const primary = join(home, 'voxi', 'settings.json')
+  const legacy = join(home, 'cloud-voice', 'settings.json')
+  // Keep settings from a pre-rename install when the new location does not exist yet.
+  return !existsSync(primary) && existsSync(legacy) ? legacy : primary
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

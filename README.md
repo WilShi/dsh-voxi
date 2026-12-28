@@ -1,9 +1,11 @@
-# dsh-cloud-voice
+# dsh-voxi
 
-Bring your own cloud speech providers **or run local models** with DeepSeek Harness (DSH) and talk to your agent hands-free: click the microphone once, speak naturally, let your words send automatically, hear replies sentence by sentence, and interrupt by speaking while the assistant is thinking, working or reading.
+**Voxi** lets you bring your own cloud speech providers **or run local models** with DeepSeek Harness (DSH) and talk to your agent hands-free: click the microphone once, speak naturally, let your words send automatically, hear replies sentence by sentence, and interrupt by speaking while the assistant is thinking, working or reading.
 
 [中文](README.zh.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
+> **Renamed from `dsh-cloud-voice` in v0.3.0.** The npm package is now `dsh-voxi` and the repository is `WilShi/dsh-voxi`; existing features are unchanged. To upgrade, remove the old bundle and install `dsh-voxi`. Settings and models in `$DSH_HOME/cloud-voice/` are picked up automatically while `$DSH_HOME/voxi/` does not exist, and `/cloud-voice/*` routes plus `DSH_CLOUD_VOICE_*` variables remain accepted as legacy aliases. The old npm package is deprecated.
+>
 > Original standalone community plugin: independent codebase, not a fork of any existing voice plugin, and not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes, API-level tests and a real local VITS → SenseVoice round trip verified on macOS arm64; live UI rendering was not screenshot-verified in the build environment).
 
 ## Why this plugin
@@ -12,7 +14,7 @@ Bring your own cloud speech providers **or run local models** with DeepSeek Harn
 - **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
 - **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays stops playback immediately; once transcribed, the instruction is delivered according to your interrupt mode (`cancel` cancels the running task, `steer` injects into it, `queue` waits).
 - **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
-- **Keys stay on the host.** API keys are stored only in `~/.dsh/cloud-voice/settings.json` (owner-only permissions), never returned to the browser. All HTTP/SSE routes use DSH's authenticated WebServer routes (default `required` policy).
+- **Keys stay on the host.** API keys are stored only in `~/.dsh/voxi/settings.json` (owner-only permissions), never returned to the browser. All HTTP/SSE routes use DSH's authenticated WebServer routes (default `required` policy).
 
 ## Requirements
 
@@ -26,10 +28,10 @@ Bring your own cloud speech providers **or run local models** with DeepSeek Harn
 
 ### From npm (recommended)
 
-In DSH open **Plugins → Add plugin**, enter `dsh-cloud-voice`, install and enable it. Or use the CLI:
+In DSH open **Plugins → Add plugin**, enter `dsh-voxi`, install and enable it. Or use the CLI:
 
 ```sh
-dsh plugin --profile desktop add dsh-cloud-voice@latest
+dsh plugin --profile desktop add dsh-voxi@latest
 ```
 
 Replace `desktop` with your profile name (`web` for `dsh web`), then restart DSH.
@@ -39,20 +41,20 @@ Replace `desktop` with your profile name (`web` for `dsh web`), then restart DSH
 Add the repository in **Plugins → Add plugin**:
 
 ```text
-https://github.com/WilShi/dsh-cloud-voice
+https://github.com/WilShi/dsh-voxi
 ```
 
 ### From a local checkout
 
 ```sh
-git clone https://github.com/WilShi/dsh-cloud-voice.git
-cd dsh-cloud-voice && npm install && npm run build
+git clone https://github.com/WilShi/dsh-voxi.git
+cd dsh-voxi && npm install && npm run build
 dsh plugin --profile desktop add "$(pwd)"
 ```
 
 ## Setup
 
-1. Open **Settings → 云语音 (Cloud voice)**. Presets are grouped into **Local models** and **Cloud providers**.
+1. Open **Settings → Voxi 语音 (Voxi)**. Presets are grouped into **Local models** and **Cloud providers**.
 2. Add a preset. For built-in local speech choose **本地 Paraformer 轻量识别** (lightweight, ~78 MB) or **本地 SenseVoice 高精度识别** (~239 MB) and/or **本地 MeloTTS 中英朗读（轻量）** (~61 MB) or **本地 VITS 中文朗读（多音色）** (~116 MB); for cloud choose OpenAI / SiliconFlow / Groq / etc., or **Custom provider**. For local Whisper/Kokoro servers choose the matching local-server preset.
 3. For cloud providers fill in the endpoint, model, voice and API key. Leave the key blank when saving again to keep the stored key; tick **Clear saved API key** to remove it. For built-in local models you have two choices: (a) fill **Custom model directory** with your own sherpa-onnx model files and skip downloading entirely, or (b) leave it blank, click **Download and prepare local model (optional)** and wait for the progress bar (files are SHA-256 verified). Nothing is downloaded unless you click.
 4. Pick the default **STT** and **TTS** providers and click **Save settings**. Use **Preview saved TTS** to check the saved TTS configuration.
@@ -75,7 +77,7 @@ Four models are built in and managed by the plugin (no Python, no external serve
 
 A lightweight local pair (**Paraformer + MeloTTS**) is about **139 MB**; Paraformer was chosen over SenseVoice as the light STT option because it is roughly one third of the size while keeping good Chinese accuracy for everyday commands, and MeloTTS int8 is roughly half the size of VITS with Chinese + English support under an MIT licence. Pick SenseVoice for punctuation and multilingual STT, and VITS zh-ll when you want multiple Chinese voices. None of them is downloaded unless you ask.
 
-Models are downloaded on demand from pinned Hugging Face revisions (with `hf-mirror.com` as fallback), SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/` (`$DSH_CLOUD_VOICE_MODELS` overrides the root; `$DSH_CLOUD_VOICE_MODEL_MIRROR` overrides the download origin). Inference runs in a forked worker process so the DSH host stays responsive, and local audio/text never leaves the machine. Re-enter voice mode after preparing a model so the next request picks it up.
+Models are downloaded on demand from pinned Hugging Face revisions (with `hf-mirror.com` as fallback), SHA-256 verified, and cached under `$DSH_HOME/voxi/models/` (`$DSH_VOXI_MODELS` overrides the root; `$DSH_VOXI_MODEL_MIRROR` overrides the download origin; the legacy `DSH_CLOUD_VOICE_MODELS` and `DSH_CLOUD_VOICE_MODEL_MIRROR` names are still honored when the new ones are unset). Inference runs in a forked worker process so the DSH host stays responsive, and local audio/text never leaves the machine. Re-enter voice mode after preparing a model so the next request picks it up.
 
 **Bring your own local model files:** each built-in local provider has a **Custom model directory** field (`modelDir`). When set, the plugin uses those files directly and does not download or hash-check its own copy. For STT the directory must contain `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for SenseVoice or Paraformer; for MeloTTS / VITS it must contain `model.onnx` (or `model.int8.onnx`), `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. Model weights are published by their upstream projects; check their licences before redistribution or commercial use.
 
@@ -129,21 +131,21 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 - **Interrupt by voice:** while the assistant is reading, start speaking (`auto` barge-in) to stop playback immediately. The sentence you spoke is then transcribed and delivered using **Interrupt mode while busy** (`cancel` cancels the running turn before sending, `steer` injects into the running turn, `queue` waits). Say `停止朗读` / `stop reading` to stop audio without cancelling the task. With speakers, use `manual` mode and the **Stop speaking** button or `Esc`.
 - **Interrupt while working:** while the assistant is thinking or running tools, speak a new instruction. It is handled according to **Interrupt mode while busy**; `steer` is injected at the next step and does not abort an in-flight tool call. Note that auto barge-in follows the same mode: choosing `steer`/`queue` does not cancel a running task just because playback is interrupted.
 - **Stop:** click the microphone again, click **End voice**, or press `Esc` when not speaking. **Stop task** cancels the active turn; **Stop speaking** only stops audio.
-- **Wake word:** with a wake word configured, say it together with your command (e.g. “小云，打开计算器”). The prefix is stripped before sending.
+- **Wake word:** with a wake word configured, say it together with your command (e.g. “小沃，打开计算器”). The prefix is stripped before sending.
 
 ## Privacy and security
 
 - Microphone audio is captured in the browser and sent to the DSH host, which forwards it only to the configured STT provider. Reply text of the active voice session is sent only to the configured TTS provider. When you choose the built-in local models, audio and text are processed on the host and are never sent to a cloud speech provider.
-- Local model files live under `$DSH_HOME/cloud-voice/models/`; model downloads happen only when you click **Download and prepare local model** (or call `POST /cloud-voice/models/prepare`). If you set a custom model directory, no download is performed at all.
-- API keys are stored in `$DSH_HOME/cloud-voice/settings.json` with `0600` permissions on the host. `GET /cloud-voice/config` and `/settings` return only `hasKey` flags, never keys.
-- Routes registered under `/cloud-voice` use the DSH WebServer's default authenticated route policy; POST routes also reject cross-origin `Origin` headers. The plugin adds no telemetry.
+- Local model files live under `$DSH_HOME/voxi/models/`; model downloads happen only when you click **Download and prepare local model** (or call `POST /voxi/models/prepare`). If you set a custom model directory, no download is performed at all.
+- API keys are stored in `$DSH_HOME/voxi/settings.json` with `0600` permissions on the host. `GET /voxi/config` and `/settings` return only `hasKey` flags, never keys.
+- Routes registered under `/voxi` (the legacy `/cloud-voice` prefix also stays available as an alias) use the DSH WebServer's default authenticated route policy; POST routes also reject cross-origin `Origin` headers. The plugin adds no telemetry.
 - Audio is held in memory; the plugin does not write recordings or transcripts to disk. Live captions are optional and off by default.
 
 ## Known limitations
 
 - Cloud STT is endpoint-based (one request per utterance); only the optional live-caption mode issues repeated partial requests. First-audio latency depends on your provider.
 - Built-in local models run on CPU in a worker process: the first request loads the model (a few seconds), and generation speed depends on your machine. MeloTTS reads Chinese + English with one female voice; VITS zh-ll offers five Chinese voices; SenseVoice auto-detects its supported languages while Paraformer is Chinese-focused and does not add punctuation. For lower latency or other languages use a cloud provider or a local OpenAI-compatible server.
-- Local model downloads happen only when you request them (Paraformer ~78 MB, SenseVoice ~239 MB, MeloTTS ~61 MB, VITS ~116 MB) and require network access to Hugging Face or hf-mirror.com. Offline installs can pre-populate `$DSH_HOME/cloud-voice/models/` or use custom model directories.
+- Local model downloads happen only when you request them (Paraformer ~78 MB, SenseVoice ~239 MB, MeloTTS ~61 MB, VITS ~116 MB) and require network access to Hugging Face or hf-mirror.com. Offline installs can pre-populate `$DSH_HOME/voxi/models/` or use custom model directories.
 - Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
 - `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
 - Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.

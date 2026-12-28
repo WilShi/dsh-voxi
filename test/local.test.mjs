@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LOCAL_MODEL_SPECS, LocalSpeech, VITS_VOICES, vitsSpeakerSid, localModelsRoot } from '../lib/index.js'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -45,16 +45,29 @@ test('LocalSpeech reports missing models and resolves the model root', () => {
     assert.ok(statuses[3].totalBytes < 70 * 1024 * 1024)
     ls.dispose()
   } finally { rmSync(dir, { recursive: true, force: true }) }
-  const old = process.env.DSH_HOME; const oldModels = process.env.DSH_CLOUD_VOICE_MODELS
+  const old = process.env.DSH_HOME
+  const oldVoxi = process.env.DSH_VOXI_MODELS
+  const oldLegacy = process.env.DSH_CLOUD_VOICE_MODELS
+  const rootDir = mkdtempSync(join(tmpdir(), 'dshvoxi-root-'))
   try {
+    delete process.env.DSH_VOXI_MODELS
     delete process.env.DSH_CLOUD_VOICE_MODELS
-    process.env.DSH_HOME = '/tmp/dshcv-home-test'
-    assert.equal(localModelsRoot(), '/tmp/dshcv-home-test/cloud-voice/models')
-    process.env.DSH_CLOUD_VOICE_MODELS = '/tmp/custom-models'
+    process.env.DSH_HOME = rootDir
+    assert.equal(localModelsRoot(), join(rootDir, 'voxi', 'models'))
+    mkdirSync(join(rootDir, 'cloud-voice', 'models'), { recursive: true })
+    assert.equal(localModelsRoot(), join(rootDir, 'cloud-voice', 'models'), 'reuses legacy models when voxi does not exist yet')
+    mkdirSync(join(rootDir, 'voxi', 'models'), { recursive: true })
+    assert.equal(localModelsRoot(), join(rootDir, 'voxi', 'models'), 'prefers the new voxi location once it exists')
+    process.env.DSH_VOXI_MODELS = '/tmp/custom-models'
     assert.equal(localModelsRoot(), '/tmp/custom-models')
+    delete process.env.DSH_VOXI_MODELS
+    process.env.DSH_CLOUD_VOICE_MODELS = '/tmp/legacy-models'
+    assert.equal(localModelsRoot(), '/tmp/legacy-models', 'accepts the legacy env variable when the new one is unset')
   } finally {
     if (old === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = old
-    if (oldModels === undefined) delete process.env.DSH_CLOUD_VOICE_MODELS; else process.env.DSH_CLOUD_VOICE_MODELS = oldModels
+    if (oldVoxi === undefined) delete process.env.DSH_VOXI_MODELS; else process.env.DSH_VOXI_MODELS = oldVoxi
+    if (oldLegacy === undefined) delete process.env.DSH_CLOUD_VOICE_MODELS; else process.env.DSH_CLOUD_VOICE_MODELS = oldLegacy
+    rmSync(rootDir, { recursive: true, force: true })
   }
 })
 

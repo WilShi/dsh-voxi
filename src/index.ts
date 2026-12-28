@@ -1,7 +1,8 @@
 /**
- * dsh-cloud-voice host half.
+ * dsh-voxi host half.
  *
- * - authenticated HTTP routes under /cloud-voice for settings, cloud/local STT/TTS proxying, model setup and SSE
+ * - authenticated HTTP routes under /voxi for settings, cloud/local STT/TTS proxying, model setup and SSE
+ *   (/cloud-voice/* is also registered as a compatibility alias for pre-rename clients)
  * - lossless llm/stream tap for the active voice session: sentence-split -> cloud or local TTS -> SSE audio
  * - API keys never leave the host process (browser receives only hasKey flags)
  */
@@ -22,13 +23,14 @@ import { SentenceSegmenter } from './segmenter.ts'
 import { PRESETS } from './presets.ts'
 import { LOCAL_MODEL_SPECS, LocalSpeech, VITS_VOICES } from './local.ts'
 
-export const name = 'dsh-cloud-voice'
+export const name = 'dsh-voxi'
 export const inject = ['webServer'] as const
 
 // Exported for tests and tooling; the DSH plugin entry itself only needs name/inject/apply.
 export { LOCAL_MODEL_SPECS, LocalSpeech, VITS_VOICES, localModelsRoot, vitsSpeakerSid } from './local.ts'
 
-const BASE = '/cloud-voice'
+const BASE = '/voxi'
+const LEGACY_BASE = '/cloud-voice'
 const MAX_JSON_BYTES = 256 * 1024
 const MAX_STT_BODY_BYTES = 16 * 1024 * 1024
 const MAX_TTS_PREVIEW_CHARS = 2000
@@ -76,7 +78,7 @@ function sendError(res: ServerResponse, e: unknown): void {
   if (e instanceof HttpError) return sendJson(res, e.status, { ok: false, code: e.code, error: e.message })
   if (e instanceof SettingsError) return sendJson(res, 400, { ok: false, code: 'invalid_settings', error: e.message })
   if (e instanceof ProviderRequestError) return sendJson(res, (e.code === 'model_not_prepared' || e.code === 'invalid_model_dir') ? 400 : 502, { ok: false, code: e.code || 'provider_error', error: describeProviderError(e) })
-  console.warn('[dsh-cloud-voice] request failed:', sanitizeProviderError(e))
+  console.warn('[dsh-voxi] request failed:', sanitizeProviderError(e))
   sendJson(res, 500, { ok: false, code: 'internal', error: 'internal error' })
 }
 
@@ -263,7 +265,7 @@ export function apply(ctx: HostContext): void {
         if (isSuppressed(job.sessionId, job.streamId, job.turn)) continue
         const provider = resolveProvider(settings, 'tts')
         if (!provider || !provider.tts) {
-          broadcast('tts-error', { sessionId: job.sessionId, code: 'tts_not_configured', message: '尚未配置 TTS 服务商，请在 设置 → 云语音 中配置' })
+          broadcast('tts-error', { sessionId: job.sessionId, code: 'tts_not_configured', message: '尚未配置 TTS 服务商，请在 设置 → Voxi 语音 中配置' })
           continue
         }
         const controller = new AbortController()
@@ -335,15 +337,26 @@ export function apply(ctx: HostContext): void {
   }
 
   const route = (path: string, handler: (req: IncomingMessage, res: ServerResponse) => unknown): void => {
-    ctx.effect(() => ctx.webServer.register({
-      kind: 'exact',
-      path: `${BASE}${path}`,
-      handler: (req, res) => {
-        Promise.resolve()
-          .then(() => handler(req, res))
-          .catch((e) => sendError(res, e))
-      },
-    }))
+    for (const base of [BASE, LEGACY_BASE]) {
+      ctx.effect(() => {
+        try {
+          return ctx.webServer.register({
+            kind: 'exact',
+            path: `${base}${path}`,
+            handler: (req, res) => {
+              Promise.resolve()
+                .then(() => handler(req, res))
+                .catch((e) => sendError(res, e))
+            },
+          })
+        } catch (e) {
+          // If the pre-rename plugin is still loaded it already owns /cloud-voice; keep /voxi working.
+          if (base === BASE) throw e
+          console.warn(`[dsh-voxi] legacy route ${base}${path} was not registered:`, e instanceof Error ? e.message : e)
+          return () => {}
+        }
+      })
+    }
   }
 
   // Health information.
@@ -460,7 +473,7 @@ export function apply(ctx: HostContext): void {
     const body = requireRecord(await readJson(req, MAX_STT_BODY_BYTES))
     const providerId = body.providerId === undefined || body.providerId === null ? undefined : String(body.providerId)
     const provider = resolveProvider(settings, 'stt', providerId)
-    if (!provider || !provider.stt) throw new HttpError(400, 'stt_not_configured', '尚未配置 STT 服务商，请在 设置 → 云语音 中配置')
+    if (!provider || !provider.stt) throw new HttpError(400, 'stt_not_configured', '尚未配置 STT 服务商，请在 设置 → Voxi 语音 中配置')
     if (typeof body.audioBase64 !== 'string' || !body.audioBase64) throw new HttpError(400, 'bad_audio', 'audioBase64 is required')
     let audio: Buffer
     try { audio = Buffer.from(body.audioBase64, 'base64') } catch { throw new HttpError(400, 'bad_audio', 'audioBase64 is invalid') }
@@ -482,7 +495,7 @@ export function apply(ctx: HostContext): void {
     const kind = 'tts' as ProviderKind
     const providerId = typeof body.providerId === 'string' && body.providerId.trim() ? body.providerId.trim() : undefined
     const provider = resolveProvider(settings, kind, providerId)
-    if (!provider || !provider.tts) throw new HttpError(400, 'tts_not_configured', '尚未配置 TTS 服务商，请在 设置 → 云语音 中配置')
+    if (!provider || !provider.tts) throw new HttpError(400, 'tts_not_configured', '尚未配置 TTS 服务商，请在 设置 → Voxi 语音 中配置')
     if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'empty_text', 'text is required')
     const text = body.text.trim()
     if (text.length > MAX_TTS_PREVIEW_CHARS) throw new HttpError(400, 'text_too_long', `text must be <= ${MAX_TTS_PREVIEW_CHARS} characters`)

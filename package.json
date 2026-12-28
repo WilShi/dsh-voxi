@@ -1,19 +1,19 @@
 {
-  "name": "dsh-cloud-voice",
-  "version": "0.2.0",
-  "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: cloud providers, optional offline Paraformer/SenseVoice STT and MeloTTS/VITS TTS, custom model directories, auto-send and voice barge-in.",
+  "name": "dsh-voxi",
+  "version": "0.3.0",
+  "description": "Voxi — hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: cloud providers, optional offline Paraformer/SenseVoice & MeloTTS/VITS, custom models, auto-send and barge-in.",
   "license": "MIT",
   "author": {
     "name": "WilShi",
     "url": "https://github.com/WilShi"
   },
-  "homepage": "https://github.com/WilShi/dsh-cloud-voice#readme",
+  "homepage": "https://github.com/WilShi/dsh-voxi#readme",
   "bugs": {
-    "url": "https://github.com/WilShi/dsh-cloud-voice/issues"
+    "url": "https://github.com/WilShi/dsh-voxi/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/WilShi/dsh-cloud-voice.git"
+    "url": "git+https://github.com/WilShi/dsh-voxi.git"
   },
   "type": "module",
   "main": "lib/index.js",
@@ -62,7 +62,7 @@
     "asr",
     "text-to-speech",
     "tts",
-    "cloud-voice",
+    "voxi",
     "openai-compatible",
     "barge-in",
     "hands-free",
@@ -88,7 +88,8 @@
     "onnx",
     "本地",
     "离线",
-    "本地模型"
+    "本地模型",
+    "voice-assistant"
   ],
   "dsh": {
     "bundle": {

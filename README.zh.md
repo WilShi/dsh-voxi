@@ -1,9 +1,11 @@
-# dsh-cloud-voice
+# dsh-voxi
 
-给你的云端语音服务商或本地语音模型接上 DeepSeek Harness（DSH），像豆包一样免手对话：点一下麦克风开始说，停顿自动发送，回复逐句朗读；助手思考、执行或朗读时，你可以直接开口打断或插话。
+**Voxi** 把你的云端语音服务商或本地语音模型接上 DeepSeek Harness（DSH），像豆包一样免手对话：点一下麦克风开始说，停顿自动发送，回复逐句朗读；助手思考、执行或朗读时，你可以直接开口打断或插话。
 
 [English](README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
+> **自 v0.3.0 起由 `dsh-cloud-voice` 更名为 Voxi。** 功能不变，npm 包名为 `dsh-voxi`，仓库为 `WilShi/dsh-voxi`。升级时移除旧插件包并安装 `dsh-voxi`。当 `$DSH_HOME/voxi/` 不存在时，会自动沿用 `$DSH_HOME/cloud-voice/` 中的设置与模型；`/cloud-voice/*` 路由与 `DSH_CLOUD_VOICE_*` 环境变量仍作为兼容别名接受。旧 npm 包已标记弃用。
+>
 > 独立原创社区插件：独立代码库，不基于任何现有语音插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由、API 级测试以及真实本地 VITS → SenseVoice 往返已在 macOS arm64 验证；构建环境未能做界面截图验证）。
 
 ## 为什么用它
@@ -12,7 +14,7 @@
 - **免手连续对话**：常开麦克风 + 能量 VAD 断句，停顿后自动发送，可选唤醒词。
 - **可被打断的朗读**：宿主只旁路观察当前语音会话的最终回复文本流，按句切分并调用你的 TTS，音频经 SSE 流到浏览器按句播放；朗读时开口会立刻停止播放，转写完成后按“执行中插话方式”送达（`cancel` 取消当前任务、`steer` 插话、`queue` 排队）。
 - **执行中也能插话**：助手忙时说出新指令，可按设置以 `steer`（注入当前回合）、`cancel`（取消任务再发送）或 `queue`（等当前回合结束）方式送达。
-- **密钥只留在宿主**：API Key 存在 `~/.dsh/cloud-voice/settings.json`（仅当前用户可读写），不会回传浏览器；所有 `/cloud-voice` 路由使用 DSH WebServer 默认的登录鉴权。
+- **密钥只留在宿主**：API Key 存在 `~/.dsh/voxi/settings.json`（仅当前用户可读写），不会回传浏览器；所有 `/voxi` 路由使用 DSH WebServer 默认的登录鉴权。
 
 ## 环境要求
 
@@ -26,10 +28,10 @@
 
 ### 从 npm 安装（推荐）
 
-在 DSH 打开 **插件 → 添加插件**，输入 `dsh-cloud-voice`，安装并启用。或使用命令行：
+在 DSH 打开 **插件 → 添加插件**，输入 `dsh-voxi`，安装并启用。或使用命令行：
 
 ```sh
-dsh plugin --profile desktop add dsh-cloud-voice@latest
+dsh plugin --profile desktop add dsh-voxi@latest
 ```
 
 `desktop` 换成你实际使用的 profile 名（`dsh web` 用 `web`），然后重启 DSH。
@@ -39,20 +41,20 @@ dsh plugin --profile desktop add dsh-cloud-voice@latest
 在 **插件 → 添加插件** 中粘贴仓库地址：
 
 ```text
-https://github.com/WilShi/dsh-cloud-voice
+https://github.com/WilShi/dsh-voxi
 ```
 
 ### 从本地目录安装
 
 ```sh
-git clone https://github.com/WilShi/dsh-cloud-voice.git
-cd dsh-cloud-voice && npm install && npm run build
+git clone https://github.com/WilShi/dsh-voxi.git
+cd dsh-voxi && npm install && npm run build
 dsh plugin --profile desktop add "$(pwd)"
 ```
 
 ## 配置
 
-1. 打开 **设置 → 云语音**。预设分为 **本地模型** 与 **云服务商** 两组。
+1. 打开 **设置 → Voxi 语音**。预设分为 **本地模型** 与 **云服务商** 两组。
 2. 添加预设：内置本地语音选择 **本地 Paraformer 轻量识别**（约 78 MB）或 **本地 SenseVoice 高精度识别**（约 239 MB）和/或 **本地 MeloTTS 中英朗读（轻量）**（约 61 MB）或 **本地 VITS 中文朗读（多音色）**（约 116 MB）；云端选择 OpenAI / 硅基流动 / Groq 等，或 **自定义服务商**；本机已运行的 Whisper / Kokoro 服务可选择对应的“本地服务”预设。
 3. 云服务商填写 Base URL、模型、音色与 API Key；已保存 Key 时再次保存请留空，勾选 **清除已保存的 API Key** 可删除。内置本地模型有两种用法：① 在 **自定义模型目录** 填入你自己准备的 sherpa-onnx 模型文件目录，完全不需要下载；② 留空并点击 **下载并准备本地模型（可选）**，等进度条完成（文件会做 SHA-256 校验）。只有点击后才会联网下载。
 4. 选择默认的 **STT** 与 **TTS** 服务商，点击 **保存设置**。可点 **试听已保存的 TTS** 验证当前保存的合成配置。
@@ -75,7 +77,7 @@ dsh plugin --profile desktop add "$(pwd)"
 
 轻量组合（**Paraformer + MeloTTS**）约 **139 MB**；选择 Paraformer 作为轻量 STT 是因为它体积只有 SenseVoice 的约三分之一，而日常中文指令的识别效果仍然不错；MeloTTS int8 的体积约为 VITS 的一半，支持中英双语且采用 MIT 许可。需要标点和多语言识别时选 SenseVoice；需要多个中文音色时选 VITS zh-ll。不点击下载就不会拉取任何模型。
 
-模型按需从固定的 Hugging Face 修订版本下载（`hf-mirror.com` 作为备用源），下载后校验 SHA-256，缓存在 `$DSH_HOME/cloud-voice/models/`（可用 `$DSH_CLOUD_VOICE_MODELS` 自定义根目录，用 `$DSH_CLOUD_VOICE_MODEL_MIRROR` 指定下载源）。推理在独立子进程中运行，不阻塞 DSH 宿主，本地音频与文本不会离开本机。模型准备好后请重新进入语音模式，让下一次请求生效。
+模型按需从固定的 Hugging Face 修订版本下载（`hf-mirror.com` 作为备用源），下载后校验 SHA-256，缓存在 `$DSH_HOME/voxi/models/`（可用 `$DSH_VOXI_MODELS` 自定义根目录，用 `$DSH_VOXI_MODEL_MIRROR` 指定下载源；未设置新变量时仍会兼容旧的 `DSH_CLOUD_VOICE_MODELS` 与 `DSH_CLOUD_VOICE_MODEL_MIRROR`）。推理在独立子进程中运行，不阻塞 DSH 宿主，本地音频与文本不会离开本机。模型准备好后请重新进入语音模式，让下一次请求生效。
 
 **使用你自己准备的模型文件**：每个内置本地服务商都有 **自定义模型目录** 字段（`modelDir`）。填写后插件直接使用该目录里的模型，不会下载或校验自己的副本。STT 目录需包含 `model.int8.onnx`（或 `model.onnx`）与 `tokens.txt`（SenseVoice 或 Paraformer 格式）；MeloTTS / VITS 目录需包含 `model.onnx`（或 `model.int8.onnx`）、`lexicon.txt`、`tokens.txt`，可选 `date.fst`、`phone.fst`、`number.fst`。模型权重由各自上游项目发布，再分发或商用前请核对其许可证。
 
@@ -129,21 +131,21 @@ dsh plugin --profile desktop add "$(pwd)"
 - **朗读时开口打断**：`auto` 模式下开口会立即停止播放；你说的那句话会继续被转写，并按 **执行中插话方式** 送达（`cancel` 先取消当前回合再发送，`steer` 注入当前回合，`queue` 等待回合结束）。只想停音频可点 **停止朗读** / 按 `Esc` / 说“停止朗读”，不会取消任务。外放环境请改用 `manual` 模式。
 - **执行中插话**：助手思考或调用工具时说出新指令，按 **执行中插话方式** 处理；`steer` 在下一个步骤边界注入，不会中止已经开始的工具调用。注意自动打断同样遵循该模式：选择 `steer`/`queue` 时，开口打断播放不会自动取消仍在运行的任务。
 - **停止**：再次点击麦克风、点 **结束语音**，或不在朗读时按 `Esc`。**停止任务** 会取消当前回合；**停止朗读** 只停止音频。
-- **唤醒词**：设置唤醒词后，把唤醒词和指令一起说（例如“小云，打开计算器”），前缀会在发送前去掉。
+- **唤醒词**：设置唤醒词后，把唤醒词和指令一起说（例如“小沃，打开计算器”），前缀会在发送前去掉。
 
 ## 隐私与安全
 
 - 麦克风音频在浏览器采集后发给 DSH 宿主，再由宿主只转发给已配置的 STT 服务商；当前语音会话的回复文本只发给已配置的 TTS 服务商。选择内置本地模型时，音频与文本只在宿主本机处理，不会发送给任何云端语音服务商。
-- 本地模型文件位于 `$DSH_HOME/cloud-voice/models/`；只有在你点击 **下载并准备本地模型**（或调用 `POST /cloud-voice/models/prepare`）时才会联网下载模型。填写自定义模型目录时不会发生任何下载。
-- API Key 存在宿主的 `$DSH_HOME/cloud-voice/settings.json`（权限 `0600`）。`GET /cloud-voice/config` 与 `/settings` 只返回 `hasKey` 标志，绝不返回密钥。
-- `/cloud-voice` 路由使用 DSH WebServer 默认的登录鉴权；POST 路由额外拒绝跨站 `Origin`。插件不包含遥测。
+- 本地模型文件位于 `$DSH_HOME/voxi/models/`；只有在你点击 **下载并准备本地模型**（或调用 `POST /voxi/models/prepare`）时才会联网下载模型。填写自定义模型目录时不会发生任何下载。
+- API Key 存在宿主的 `$DSH_HOME/voxi/settings.json`（权限 `0600`）。`GET /voxi/config` 与 `/settings` 只返回 `hasKey` 标志，绝不返回密钥。
+- `/voxi` 路由（旧的 `/cloud-voice` 前缀也作为兼容别名保留）使用 DSH WebServer 默认的登录鉴权；POST 路由额外拒绝跨站 `Origin`。插件不包含遥测。
 - 音频只在内存中处理，不把录音或转写写入磁盘；边说边出字默认为关闭。
 
 ## 已知限制
 
 - 云端 STT 按句调用（每句一次请求）；只有开启可选的“边说边出字”才会发送多次中间请求。首包延迟取决于所选服务商。
 - 内置本地模型在独立子进程中用 CPU 推理：启动后的首次请求需要加载模型（数秒），之后生成速度取决于本机性能。MeloTTS 中英双语、默认女声；VITS zh-ll 提供 5 个中文音色；SenseVoice 自动识别其支持的语言，Paraformer 以中文为主且不加标点。需要更低延迟或其他语言时，可使用云服务商或本地 OpenAI 兼容服务。
-- 本地模型只有在你点击下载时才会联网从 Hugging Face 或 hf-mirror.com 获取（Paraformer 约 78 MB、SenseVoice 约 239 MB、MeloTTS 约 61 MB、VITS 约 116 MB）；离线环境可提前把模型放入 `$DSH_HOME/cloud-voice/models/` 或填写自定义模型目录。
+- 本地模型只有在你点击下载时才会联网从 Hugging Face 或 hf-mirror.com 获取（Paraformer 约 78 MB、SenseVoice 约 239 MB、MeloTTS 约 61 MB、VITS 约 116 MB）；离线环境可提前把模型放入 `$DSH_HOME/voxi/models/` 或填写自定义模型目录。
 - 自动开口打断依赖浏览器回声消除与能量阈值；外放时可能自触发或打不断，建议耳机或手动模式。
 - `cancel` 先请求取消再排队发送新指令，时序取决于宿主多快收敛；`steer` 不会强制停止正在进行的工具调用。
 - 唤醒词匹配发生在转写之后，所以语音模式开启期间待机音频也会送入 STT（云服务商可能按量计费；本地模型仅在本机处理）。

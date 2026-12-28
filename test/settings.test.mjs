@@ -75,3 +75,16 @@ test('invalid settings file falls back to defaults with a warning', () => {
     assert.deepEqual(loaded.settings, defaultSettings())
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+test('settingsFilePath prefers voxi storage and reuses legacy cloud-voice settings until migrated', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dshvoxi-settings-'))
+  try {
+    const legacyPath = join(dir, 'cloud-voice', 'settings.json')
+    mkdirSync(dirname(legacyPath), { recursive: true })
+    writeFileSync(legacyPath, '{}')
+    assert.equal(settingsFilePath(dir), legacyPath)
+    const primaryPath = join(dir, 'voxi', 'settings.json')
+    mkdirSync(dirname(primaryPath), { recursive: true })
+    writeFileSync(primaryPath, '{}')
+    assert.equal(settingsFilePath(dir), primaryPath)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})

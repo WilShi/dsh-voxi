@@ -50,7 +50,7 @@ before(async () => {
     await handler(req, res)
   })
   await new Promise((r) => plugin.listen(0, '127.0.0.1', r))
-  pluginUrl = `http://127.0.0.1:${plugin.address().port}/cloud-voice`
+  pluginUrl = `http://127.0.0.1:${plugin.address().port}/voxi`
 })
 
 after(async () => {
@@ -260,4 +260,15 @@ test('local model endpoints report status and reject use before preparation', as
   assert.equal(stt.status, 400)
   assert.equal(stt.data.code, 'model_not_prepared')
   assert.match(stt.data.error, /本地模型/)
+})
+
+test('canonical /voxi health route identifies dsh-voxi and legacy /cloud-voice routes still respond', async () => {
+  const health = await json('GET', '')
+  assert.equal(health.status, 200)
+  assert.equal(health.data.name, 'dsh-voxi')
+  const legacyBase = pluginUrl.replace(/\/voxi$/, '/cloud-voice')
+  const legacy = await fetch(`${legacyBase}/config`)
+  assert.equal(legacy.status, 200)
+  const data = await legacy.json()
+  assert.equal(data.ok, true)
 })

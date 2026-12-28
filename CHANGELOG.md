@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — 2026-12-28
+
+- **Renamed to Voxi** — npm package `dsh-voxi`, GitHub repository `WilShi/dsh-voxi`, bundle row id `voxi`, client slot ids `voxi` / `voxi-status`, and **Settings → Voxi 语音 (Voxi)**. The old npm package `dsh-cloud-voice` is deprecated in favor of `dsh-voxi`.
+- Canonical host routes moved to `/voxi/*`; `/cloud-voice/*` stays registered as a compatibility alias. New settings and model directory is `$DSH_HOME/voxi/`; if it does not exist, existing settings and models in `$DSH_HOME/cloud-voice/` are used automatically (no re-download). New environment variables are `DSH_VOXI_MODELS` / `DSH_VOXI_MODEL_MIRROR`; legacy `DSH_CLOUD_VOICE_*` names still work when the new ones are unset.
+- Functionality is unchanged from 0.2.0: cloud providers plus optional local STT/TTS models, custom model directories, local server presets, auto-send, spoken replies, and voice barge-in. Upgrade by removing the old `dsh-cloud-voice` bundle and installing `dsh-voxi`.
+- Tests: 41 Node tests, including coverage for the legacy `/cloud-voice` route alias and automatic reuse of pre-rename settings/model storage. Real local models verified from `$DSH_HOME/voxi/models/`.
+
 ## 0.2.0 — 2026-12-28
 
 - Local models alongside cloud providers — **all downloads are optional and user-triggered**:

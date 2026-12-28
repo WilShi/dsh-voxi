@@ -38,4 +38,4 @@ await build({
   external: ['sherpa-onnx-node', 'node:*'], logLevel: 'info',
 })
 
-console.log('[dsh-cloud-voice] build done: lib/index.js + lib/client.js + lib/local-worker.cjs')
+console.log('[dsh-voxi] build done: lib/index.js + lib/client.js + lib/local-worker.cjs')

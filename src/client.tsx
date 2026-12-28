@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { TtsPlayer, VoiceRecorder, bytesToBase64 } from './client/audio.ts'
 import { stripWakeWord } from './segmenter.ts'
 
-const BASE = '/cloud-voice'
+const BASE = '/voxi'
 
 type Lang = 'zh' | 'en'
 let localeService: any = null
@@ -433,7 +433,7 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
       const cfg = await fetchJson(`${BASE}/config`)
       const st = cfg?.settings || {}
       const behavior = st.behavior || {}
-      if (!st.sttProviderId) throw new Error(T('请先在 设置 → 云语音 中配置 STT 服务商', 'Configure an STT provider in Settings → Cloud Voice first'))
+      if (!st.sttProviderId) throw new Error(T('请先在 设置 → Voxi 语音 中配置 STT 服务商', 'Configure an STT provider in Settings → Voxi first'))
       behaviorRef.current = behavior
       const recorder = new VoiceRecorder({
         silenceMs: Number(behavior.silenceMs) || 1000,
@@ -521,10 +521,10 @@ export function MicButton(props: VoiceSlotProps): React.ReactElement {
   }, [])
 
   const label = activeHere
-    ? T('云语音对话进行中，点击结束', 'Cloud voice is active — click to end')
+    ? T('Voxi 语音对话进行中，点击结束', 'Voxi voice chat is active — click to end')
     : ui.active
-      ? T('云语音正在另一个会话中进行，点击结束它', 'Cloud voice is active in another session — click to end it')
-      : T('开始云语音对话', 'Start cloud voice chat')
+      ? T('Voxi 语音正在另一个会话中进行，点击结束它', 'Voxi voice is active in another session — click to end it')
+      : T('开始 Voxi 语音对话', 'Start Voxi voice chat')
   return (
     <>
       <style>{CSS}</style>
@@ -567,7 +567,7 @@ export function VoiceStatusBar({ sessionId }: { sessionId?: string }): React.Rea
       <style>{CSS}</style>
       <div className="dshcv-bar" role="status" aria-live="polite">
         {ui.active && <span className="dshcv-dot" data-phase={ui.phase} />}
-        <span className="dshcv-phase">{ui.active ? phaseLabel : T('云语音', 'Cloud voice', lang)}</span>
+        <span className="dshcv-phase">{ui.active ? phaseLabel : T('Voxi 语音', 'Voxi', lang)}</span>
         {ui.active && ui.playing && <span className="dshcv-hint" style={{ margin: 0 }}>{T('可直接开口打断', 'Speak to interrupt', lang)}</span>}
         {ui.active && ui.caption && <span className="dshcv-caption" title={ui.caption}>🔊 {ui.caption}</span>}
         {ui.active && ui.partial && <span className="dshcv-caption">{ui.partial}</span>}
@@ -603,7 +603,7 @@ export function VoiceSettingsView(): React.ReactElement {
   const [status, setStatus] = useState<{ kind: 'ok' | 'err' | 'info'; text: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [testText, setTestText] = useState('你好，我是你的云语音助手。')
+  const [testText, setTestText] = useState('你好，我是 Voxi，你的语音助手。')
   const [modelInfo, setModelInfo] = useState<{ models: any[]; voices: any[] }>({ models: [], voices: [] })
 
   const load = useCallback(async (): Promise<void> => {
@@ -961,7 +961,7 @@ export function VoiceSettingsView(): React.ReactElement {
     <div className="dshcv-settings">
       <style>{CSS}</style>
       <div className="dshcv-hint">
-        {T('云语音：支持云端与本地 STT/TTS 模型进行免手语音对话；在会话输入框右侧点击麦克风开始。API Key 只保存在 DSH 宿主机，不会回传浏览器；本地模型与音频不会离开本机。', 'Cloud Voice: hands-free voice chat with cloud or local STT/TTS models. Click the microphone to the right of the composer to start. API keys stay on the DSH host and are never returned to the browser; local models and audio stay on this machine.', lang)}
+        {T('Voxi 语音：支持云端与本地 STT/TTS 模型进行免手语音对话；在会话输入框右侧点击麦克风开始。API Key 只保存在 DSH 宿主机，不会回传浏览器；本地模型与音频不会离开本机。', 'Voxi: hands-free voice chat with cloud or local STT/TTS models. Click the microphone to the right of the composer to start. API keys stay on the DSH host and are never returned to the browser; local models and audio stay on this machine.', lang)}
       </div>
       {!draft && <div className="dshcv-hint">{T('正在加载设置…', 'Loading settings…', lang)}</div>}
       {draft && (
@@ -1088,7 +1088,7 @@ export function VoiceSettingsView(): React.ReactElement {
             </div>
             <div className="dshcv-field" style={{ flex: '0 1 160px' }}>
               <label>{T('唤醒词（留空 = 免唤醒）', 'Wake word (blank = always listen)', lang)}</label>
-              <input className="dshcv-input" value={behavior.wakeWord || ''} placeholder={T('例如：小云', 'e.g. Hey D')} onChange={(e) => patchBehavior('wakeWord', e.target.value)} />
+              <input className="dshcv-input" value={behavior.wakeWord || ''} placeholder={T('例如：小沃', 'e.g. Hey D')} onChange={(e) => patchBehavior('wakeWord', e.target.value)} />
             </div>
           </div>
           <div className="dshcv-hint" style={{ marginTop: 8 }}>
@@ -1120,21 +1120,21 @@ export function apply(ctx: any): void {
     try {
       slots.inject(key, () => {
         try { return setup() } catch (error) {
-          console.warn(`[dsh-cloud-voice] slot ${key} registration failed`, error)
+          console.warn(`[dsh-voxi] slot ${key} registration failed`, error)
           return undefined
         }
       })
     } catch (error) {
-      console.warn(`[dsh-cloud-voice] slot ${key} inject failed`, error)
+      console.warn(`[dsh-voxi] slot ${key} inject failed`, error)
     }
   }
   injectSlot('conversation.input.right', () => ctx.slots.register({
-    name: 'conversation.input.right', id: 'cloud-voice', order: 80,
+    name: 'conversation.input.right', id: 'voxi', order: 80,
   }, MicButton))
   injectSlot('conversation.input.dock', () => ctx.slots.register({
-    name: 'conversation.input.dock', id: 'cloud-voice-status', order: 10,
+    name: 'conversation.input.dock', id: 'voxi-status', order: 10,
   }, VoiceStatusBar))
   injectSlot('settings.section', () => ctx.slots.register({
-    name: 'settings.section', id: 'cloud-voice', order: 110, label: () => T('云语音', 'Cloud voice'),
+    name: 'settings.section', id: 'voxi', order: 110, label: () => T('Voxi 语音', 'Voxi'),
   }, VoiceSettingsView))
 }

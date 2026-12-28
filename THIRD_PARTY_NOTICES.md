@@ -1,6 +1,6 @@
 # Third-party notices
 
-`dsh-cloud-voice` is MIT licensed. It depends on and/or downloads the following third-party components, which keep their own licenses:
+`dsh-voxi` is MIT licensed. It depends on and/or downloads the following third-party components, which keep their own licenses:
 
 - **sherpa-onnx-node** (`^2.0.4`, including its platform-specific prebuilt binaries) — Apache License 2.0. Used to run local ONNX speech models. https://github.com/k2-fsa/sherpa-onnx
 - **Paraformer-zh-small** model (`csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09`) — converted from ModelScope `speech_paraformer_asr_nat-zh-cn-16k-common-vocab8358-onnx`; downloaded on demand. Check the upstream model card/license before redistribution or commercial use.

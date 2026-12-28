@@ -93,9 +93,13 @@ export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
 }
 
 export function localModelsRoot(): string {
-  if (process.env.DSH_CLOUD_VOICE_MODELS) return process.env.DSH_CLOUD_VOICE_MODELS
+  const env = process.env.DSH_VOXI_MODELS || process.env.DSH_CLOUD_VOICE_MODELS
+  if (env) return env
   const home = process.env.DSH_HOME || join(homedir(), '.dsh')
-  return join(home, 'cloud-voice', 'models')
+  const primary = join(home, 'voxi', 'models')
+  const legacy = join(home, 'cloud-voice', 'models')
+  // Reuse models downloaded by a pre-rename install instead of downloading them again.
+  return !existsSync(primary) && existsSync(legacy) ? legacy : primary
 }
 
 export function vitsSpeakerSid(voice?: string): number {
@@ -333,7 +337,7 @@ export class LocalSpeech {
 
   private mirrorList(): string[] | null {
     if (this.configuredMirrors && this.configuredMirrors.length > 0) return this.configuredMirrors.map((m) => m.replace(/\/+$/, ''))
-    const env = process.env.DSH_CLOUD_VOICE_MODEL_MIRROR
+    const env = process.env.DSH_VOXI_MODEL_MIRROR || process.env.DSH_CLOUD_VOICE_MODEL_MIRROR
     if (env && env.trim()) return env.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
     return null
   }
@@ -364,7 +368,7 @@ export class LocalSpeech {
         const url = `${mirror}/${spec.repo}/resolve/${spec.revision}/${file.name}`
         const res = await this.fetchImpl(url, {
           redirect: 'follow',
-          headers: { 'user-agent': 'dsh-cloud-voice' },
+          headers: { 'user-agent': 'dsh-voxi' },
           signal: AbortSignal.any([signal, AbortSignal.timeout(15 * 60 * 1000)]),
         })
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
@@ -491,7 +495,7 @@ export class LocalSpeech {
     if (modelDir && modelDir.trim()) return this.checkCustomDir(id, modelDir)
     if (this.isInstalled(id)) return join(this.root, id)
     const spec = LOCAL_MODEL_SPECS[id]
-    throw new ProviderRequestError(`本地模型「${spec.label}」尚未准备：请在 设置 → 云语音 中点击“下载并准备本地模型”，或填写你自己的模型目录`, 400, 'model_not_prepared')
+    throw new ProviderRequestError(`本地模型「${spec.label}」尚未准备：请在 设置 → Voxi 语音 中点击“下载并准备本地模型”，或填写你自己的模型目录`, 400, 'model_not_prepared')
   }
 
   private workerFor(id: LocalEngineId, dir: string): EngineWorker {

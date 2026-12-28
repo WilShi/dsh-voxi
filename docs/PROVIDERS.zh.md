@@ -78,6 +78,10 @@
 ## 暂未内置的原生协议
 ## 本地协议
 
+### `local-paraformer` — 内置轻量离线语音识别
+
+在同类子进程中运行 Paraformer-zh-small int8 ONNX，是**轻量 STT 选项**：`model.int8.onnx`（81,828,675 字节）+ `tokens.txt`（75,352 字节），合计约 **78 MB**，固定到 `csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09`，缓存在 `$DSH_HOME/cloud-voice/models/paraformer/`。以中文为主，返回文本不额外添加标点；模型准备由 `POST /cloud-voice/models/prepare`（`{ "engine": "paraformer" }`）触发。只有用户请求下载时才会联网获取，不会自动下载。
+
 ### `local-sensevoice` — 内置离线语音识别
 
 通过 `sherpa-onnx-node` 在独立子进程中运行 SenseVoiceSmall int8 ONNX（CPU，无需 Python）。宿主从固定修订版本 `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 下载 `model.int8.onnx` 与 `tokens.txt` 到 `$DSH_HOME/cloud-voice/models/sensevoice/` 并做 SHA-256 校验。语言自动识别（中文、英文、日文、韩文、粤语），不会把服务商条目的 `language` 字段传给模型。`POST /cloud-voice/stt` 把录制的 16 kHz 单声道 WAV 交给子进程，返回 `{ text }`。模型准备由 `POST /cloud-voice/models/prepare`（`{ "engine": "sensevoice" }`）触发；进度通过 SSE 的 `model` 事件广播，也可用 `GET /cloud-voice/models` 查询。
@@ -87,6 +91,8 @@
 在同类子进程中运行 VITS `sherpa-onnx-vits-zh-ll`。模型文件（`model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst`）固定到 `csukuangfj/sherpa-onnx-vits-zh-ll` 的修订版本，下载后校验 SHA-256，缓存在 `$DSH_HOME/cloud-voice/models/vits/`。TTS 的 `voice` 字段接受说话人编号（`0`–`4`）、英文名（`suyingxue`、`gunian`、`fushiyu`、`bingjiao`、`bazong`）或中文名（`素映雪`、`顾念`、`傅斯遇`、`冰娇`、`霸总`）；`speed` 限制在 0.5–2.0。合成返回 24 kHz 16-bit 单声道 WAV，和其他 TTS 音频一样流式发给浏览器。准备模型：`POST /cloud-voice/models/prepare`（`{ "engine": "vits" }`）。
 
 环境变量：`DSH_CLOUD_VOICE_MODELS` 可修改模型根目录；`DSH_CLOUD_VOICE_MODEL_MIRROR` 可设置逗号分隔的下载源（默认先探测 `huggingface.co`，再探测 `hf-mirror.com`）。子进程崩溃、请求超时或被取消时会被结束，并在下一次请求时重新拉起。
+
+**使用自定义模型文件（`modelDir`）**：两个本地 STT 协议与 `local-vits` 都支持可选的 `modelDir`（设置卡片中的 **自定义模型目录**）。填写后插件直接使用该目录，不会下载或校验自己的模型副本。STT 目录需要对应 SenseVoice / Paraformer 格式的 `model.int8.onnx`（或 `model.onnx`）与 `tokens.txt`；VITS 目录需要 `model.onnx`、`lexicon.txt`、`tokens.txt`，可选 `date.fst`、`phone.fst`、`number.fst`。缺少必需文件时会在启动子进程前返回 `invalid_model_dir`。
 
 ### OpenAI 兼容的本地服务
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { fork, type ChildProcess } from 'node:child_process'
 import { ProviderRequestError } from './providers.ts'
 
-export type LocalEngineId = 'sensevoice' | 'vits'
+export type LocalEngineId = 'sensevoice' | 'paraformer' | 'vits'
 export type LocalModelPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'error'
 
 export interface LocalModelFileSpec { name: string; size: number; sha256?: string }
@@ -45,6 +45,11 @@ const SENSEVOICE_FILES: LocalModelFileSpec[] = [
   { name: 'tokens.txt', size: 315894, sha256: 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc' },
 ]
 
+const PARAFORMER_FILES: LocalModelFileSpec[] = [
+  { name: 'model.int8.onnx', size: 81828675, sha256: '3ef6c19369b912f7caf3cef8e545c5ccd1a33d9d7ec792a46668dc41c4b229ec' },
+  { name: 'tokens.txt', size: 75352, sha256: '4b2d964e18b9cf139b473003b6698fb2ed9a2a5ec55b93daa677b28f578897aa' },
+]
+
 function sumBytes(files: LocalModelFileSpec[]): number { return files.reduce((n, f) => n + f.size, 0) }
 
 export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
@@ -55,9 +60,16 @@ export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
     revision: '2365baeacb507f821a0c8120fcee3d484dba7a07',
     files: SENSEVOICE_FILES, bytes: sumBytes(SENSEVOICE_FILES),
   },
+  paraformer: {
+    id: 'paraformer', label: 'Paraformer-zh-small 轻量本地识别',
+    description: '轻量中文离线语音识别（Paraformer-zh-small int8 ONNX，约 78 MB），体积小、启动快，适合日常语音指令。',
+    repo: 'csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09',
+    revision: '63ddc3cd0f2810b68289a7b3876e62ef5d53d6df',
+    files: PARAFORMER_FILES, bytes: sumBytes(PARAFORMER_FILES),
+  },
   vits: {
     id: 'vits', label: 'VITS 中文朗读',
-    description: 'sherpa-onnx VITS 中文语音合成模型（vits-zh-ll，5 个说话人），离线可用。',
+    description: 'sherpa-onnx VITS 中文语音合成模型（vits-zh-ll，约 116 MB，5 个说话人），离线可用。',
     repo: 'csukuangfj/sherpa-onnx-vits-zh-ll',
     revision: '7ddf37bcacf05ed56afee360d96835be633a5265',
     files: VITS_FILES, bytes: sumBytes(VITS_FILES),
@@ -241,7 +253,7 @@ export class LocalSpeech {
   private readonly fetchImpl: typeof fetch
   private readonly configuredMirrors?: string[]
   private readonly jobs = new Map<LocalEngineId, { controller: AbortController; promise: Promise<void> }>()
-  private readonly workers = new Map<LocalEngineId, EngineWorker>()
+  private readonly workers = new Map<string, EngineWorker>()
   private readonly statuses: Record<LocalEngineId, LocalModelStatus>
   private readonly lastEmit = new Map<LocalEngineId, number>()
 
@@ -255,7 +267,9 @@ export class LocalSpeech {
       engine: spec.id, label: spec.label, description: spec.description, installed: false,
       phase: 'idle', completedBytes: 0, totalBytes: spec.bytes,
     })
-    this.statuses = { sensevoice: make(LOCAL_MODEL_SPECS.sensevoice), vits: make(LOCAL_MODEL_SPECS.vits) }
+    this.statuses = Object.fromEntries(
+      (Object.keys(LOCAL_MODEL_SPECS) as LocalEngineId[]).map((id) => [id, make(LOCAL_MODEL_SPECS[id])]),
+    ) as Record<LocalEngineId, LocalModelStatus>
     for (const id of Object.keys(this.statuses) as LocalEngineId[]) {
       if (this.isInstalled(id)) Object.assign(this.statuses[id], { installed: true, phase: 'ready', completedBytes: this.statuses[id].totalBytes })
     }
@@ -419,40 +433,70 @@ export class LocalSpeech {
     return promise
   }
 
-  private assertReady(id: LocalEngineId): void {
-    if (this.isInstalled(id)) return
-    const spec = LOCAL_MODEL_SPECS[id]
-    throw new ProviderRequestError(`本地模型「${spec.label}」尚未准备：请在 设置 → 云语音 中添加本地服务商并点击“下载并准备本地模型”`, 400, 'model_not_prepared')
+  private resolveDir(modelDir: string): string {
+    const raw = modelDir.trim()
+    if (raw === '~') return homedir()
+    if (raw.startsWith('~/')) return join(homedir(), raw.slice(2))
+    return raw
   }
 
-  private workerFor(id: LocalEngineId): EngineWorker {
-    const existing = this.workers.get(id)
+  private enginePaths(engine: LocalEngineId, dir: string): Record<string, string> {
+    if (engine === 'vits') {
+      const fst = (name: string): string => { const p = join(dir, name); return existsSync(p) ? p : '' }
+      return {
+        model: join(dir, 'model.onnx'), lexicon: join(dir, 'lexicon.txt'), tokens: join(dir, 'tokens.txt'),
+        date: fst('date.fst'), phone: fst('phone.fst'), number: fst('number.fst'),
+      }
+    }
+    const int8 = join(dir, 'model.int8.onnx')
+    const full = join(dir, 'model.onnx')
+    const model = existsSync(int8) ? int8 : (existsSync(full) ? full : int8)
+    return { model, tokens: join(dir, 'tokens.txt') }
+  }
+
+  private checkCustomDir(engine: LocalEngineId, modelDir: string): string {
+    const dir = this.resolveDir(modelDir)
+    const missing: string[] = []
+    if (engine === 'vits') {
+      for (const f of ['model.onnx', 'lexicon.txt', 'tokens.txt']) if (!existsSync(join(dir, f))) missing.push(f)
+    } else {
+      if (!existsSync(join(dir, 'model.int8.onnx')) && !existsSync(join(dir, 'model.onnx'))) missing.push('model.int8.onnx')
+      if (!existsSync(join(dir, 'tokens.txt'))) missing.push('tokens.txt')
+    }
+    if (missing.length) throw new ProviderRequestError(`自定义模型目录 ${dir} 缺少文件：${missing.join('、')}`, 400, 'invalid_model_dir')
+    return dir
+  }
+
+  private assertReady(id: LocalEngineId, modelDir?: string): string {
+    if (modelDir && modelDir.trim()) return this.checkCustomDir(id, modelDir)
+    if (this.isInstalled(id)) return join(this.root, id)
+    const spec = LOCAL_MODEL_SPECS[id]
+    throw new ProviderRequestError(`本地模型「${spec.label}」尚未准备：请在 设置 → 云语音 中点击“下载并准备本地模型”，或填写你自己的模型目录`, 400, 'model_not_prepared')
+  }
+
+  private workerFor(id: LocalEngineId, dir: string): EngineWorker {
+    const key = `${id}:${dir}`
+    const existing = this.workers.get(key)
     if (existing) return existing
-    const dir = join(this.root, id)
-    const paths: Record<string, string> = id === 'sensevoice'
-      ? { model: join(dir, 'model.int8.onnx'), tokens: join(dir, 'tokens.txt') }
-      : {
-          model: join(dir, 'model.onnx'), lexicon: join(dir, 'lexicon.txt'), tokens: join(dir, 'tokens.txt'),
-          date: join(dir, 'date.fst'), phone: join(dir, 'phone.fst'), number: join(dir, 'number.fst'),
-        }
-    const worker = new EngineWorker(id, this.workerScript, paths)
-    this.workers.set(id, worker)
+    const worker = new EngineWorker(id, this.workerScript, this.enginePaths(id, dir))
+    this.workers.set(key, worker)
     return worker
   }
 
-  /** Transcribe one 16 kHz mono PCM WAV utterance with local SenseVoice. */
-  async transcribe(audio: Buffer, opts: { signal?: AbortSignal } = {}): Promise<string> {
-    this.assertReady('sensevoice')
-    const result = await this.workerFor('sensevoice').request({ type: 'transcribe', audio }, 180000, opts.signal)
+  /** Transcribe one 16 kHz mono PCM WAV utterance with a local ASR model. */
+  async transcribe(audio: Buffer, opts: { engine?: 'sensevoice' | 'paraformer'; modelDir?: string; signal?: AbortSignal } = {}): Promise<string> {
+    const engine = opts.engine || 'sensevoice'
+    const dir = this.assertReady(engine, opts.modelDir)
+    const result = await this.workerFor(engine, dir).request({ type: 'transcribe', audio }, 180000, opts.signal)
     return String(result?.text || '').trim()
   }
 
   /** Synthesize one sentence with local VITS and return a WAV file. */
-  async synthesize(text: string, opts: { voice?: string; speed?: number; signal?: AbortSignal } = {}): Promise<{ audio: Buffer; mime: string }> {
-    this.assertReady('vits')
+  async synthesize(text: string, opts: { voice?: string; speed?: number; signal?: AbortSignal; modelDir?: string } = {}): Promise<{ audio: Buffer; mime: string }> {
+    const dir = this.assertReady('vits', opts.modelDir)
     const sid = vitsSpeakerSid(opts.voice)
     const speed = Math.min(2, Math.max(0.5, Number(opts.speed ?? 1) || 1))
-    const result = await this.workerFor('vits').request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
+    const result = await this.workerFor('vits', dir).request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
     const audio = Buffer.from(result?.wav as Uint8Array)
     if (!audio.length) throw new ProviderRequestError('本地语音合成返回了空音频', undefined, 'empty_result')
     return { audio, mime: 'audio/wav' }

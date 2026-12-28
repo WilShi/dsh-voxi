@@ -8,9 +8,12 @@ import { join } from 'node:path'
 test('local model specs are pinned with expected files and sizes', () => {
   assert.equal(LOCAL_MODEL_SPECS.sensevoice.files.length, 2)
   assert.equal(LOCAL_MODEL_SPECS.sensevoice.bytes, LOCAL_MODEL_SPECS.sensevoice.files.reduce((n, f) => n + f.size, 0))
+  assert.equal(LOCAL_MODEL_SPECS.paraformer.files.length, 2)
+  assert.equal(LOCAL_MODEL_SPECS.paraformer.bytes, LOCAL_MODEL_SPECS.paraformer.files.reduce((n, f) => n + f.size, 0))
+  assert.ok(LOCAL_MODEL_SPECS.paraformer.bytes < LOCAL_MODEL_SPECS.sensevoice.bytes, 'Paraformer is the lightweight STT option')
   assert.equal(LOCAL_MODEL_SPECS.vits.files.length, 7)
   assert.equal(LOCAL_MODEL_SPECS.vits.bytes, LOCAL_MODEL_SPECS.vits.files.reduce((n, f) => n + f.size, 0))
-  for (const file of [...LOCAL_MODEL_SPECS.sensevoice.files, ...LOCAL_MODEL_SPECS.vits.files]) {
+  for (const file of [...LOCAL_MODEL_SPECS.sensevoice.files, ...LOCAL_MODEL_SPECS.paraformer.files, ...LOCAL_MODEL_SPECS.vits.files]) {
     assert.match(file.sha256, /^[0-9a-f]{64}$/)
   }
 })
@@ -30,10 +33,11 @@ test('LocalSpeech reports missing models and resolves the model root', () => {
   try {
     const ls = new LocalSpeech({ modelRoot: dir, workerPath: '/nonexistent.js' })
     const statuses = ls.modelStatuses()
-    assert.deepEqual(statuses.map((s) => s.engine), ['sensevoice', 'vits'])
+    assert.deepEqual(statuses.map((s) => s.engine), ['sensevoice', 'paraformer', 'vits'])
     assert.ok(statuses.every((s) => s.installed === false && s.phase === 'idle'))
     assert.ok(statuses[0].totalBytes > 200 * 1024 * 1024)
-    assert.ok(statuses[1].totalBytes > 100 * 1024 * 1024)
+    assert.ok(statuses[1].totalBytes < 100 * 1024 * 1024)
+    assert.ok(statuses[2].totalBytes > 100 * 1024 * 1024)
     ls.dispose()
   } finally { rmSync(dir, { recursive: true, force: true }) }
   const old = process.env.DSH_HOME; const oldModels = process.env.DSH_CLOUD_VOICE_MODELS
@@ -54,7 +58,10 @@ test('LocalSpeech rejects transcribe/synthesize before models are prepared', asy
   try {
     const ls = new LocalSpeech({ modelRoot: dir, workerPath: '/nonexistent.js' })
     await assert.rejects(() => ls.transcribe(Buffer.alloc(64)), (e) => e.code === 'model_not_prepared')
+    await assert.rejects(() => ls.transcribe(Buffer.alloc(64), { engine: 'paraformer' }), (e) => e.code === 'model_not_prepared')
     await assert.rejects(() => ls.synthesize('你好'), (e) => e.code === 'model_not_prepared')
+    await assert.rejects(() => ls.transcribe(Buffer.alloc(64), { engine: 'paraformer', modelDir: '/definitely/missing-model-dir' }), (e) => e.code === 'invalid_model_dir')
+    await assert.rejects(() => ls.synthesize('你好', { modelDir: '/definitely/missing-model-dir' }), (e) => e.code === 'invalid_model_dir')
     ls.dispose()
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })

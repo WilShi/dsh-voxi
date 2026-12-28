@@ -78,6 +78,10 @@ Text is read from `choices[0].message.content`. **TTS** uses `/chat/completions`
 ## Not built in yet (native protocols)
 ## Local protocols
 
+### `local-paraformer` — built-in lightweight offline STT
+
+Runs Paraformer-zh-small int8 ONNX in the same kind of forked worker. This is the **lightweight STT option**: `model.int8.onnx` (81,828,675 bytes) plus `tokens.txt` (75,352 bytes), about **78 MB total**, pinned to `csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09` and cached under `$DSH_HOME/cloud-voice/models/paraformer/`. It is Chinese-focused and returns text without added punctuation; preparation uses `POST /cloud-voice/models/prepare` with `{ "engine": "paraformer" }`. Downloads happen only when requested — nothing is fetched automatically.
+
 ### `local-sensevoice` — built-in offline STT
 
 Runs SenseVoiceSmall int8 ONNX in a forked worker through `sherpa-onnx-node` (CPU, no Python). The host downloads and SHA-256 verifies the pinned model files (`model.int8.onnx`, `tokens.txt`) from `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` into `$DSH_HOME/cloud-voice/models/sensevoice/`. Supported languages are auto-detected (Chinese, English, Japanese, Korean, Cantonese); the per-provider `language` field is not sent to the model. `POST /cloud-voice/stt` passes the recorded 16 kHz mono WAV to the worker and receives `{ text }`. Model preparations are triggered by `POST /cloud-voice/models/prepare` with `{ "engine": "sensevoice" }`; progress is published on the SSE `model` event and readable via `GET /cloud-voice/models`.
@@ -87,6 +91,8 @@ Runs SenseVoiceSmall int8 ONNX in a forked worker through `sherpa-onnx-node` (CP
 Runs VITS `sherpa-onnx-vits-zh-ll` in the same kind of forked worker. Files (`model.onnx`, `lexicon.txt`, `tokens.txt`, `G_multisperaker_latest.json`, `date.fst`, `phone.fst`, `number.fst`) are pinned to `csukuangfj/sherpa-onnx-vits-zh-ll`, SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/vits/`. The TTS `voice` field accepts a speaker id (`0`–`4`), a name (`suyingxue`, `gunian`, `fushiyu`, `bingjiao`, `bazong`) or the Chinese label (`素映雪`, `顾念`, `傅斯遇`, `冰娇`, `霸总`); `speed` is clamped to 0.5–2.0. Synthesis returns a 24 kHz 16-bit mono WAV that is streamed to the browser like any other TTS audio. Preparation: `POST /cloud-voice/models/prepare` with `{ "engine": "vits" }`.
 
 Environment overrides: `DSH_CLOUD_VOICE_MODELS` changes the model root; `DSH_CLOUD_VOICE_MODEL_MIRROR` sets a comma-separated list of download origins (default probes `huggingface.co` then `hf-mirror.com`). If a worker crashes or a request times out/is cancelled, the worker is killed and respawned on the next request.
+
+**Custom model files (`modelDir`).** Both local STT providers and `local-vits` accept an optional `modelDir` (also editable as **Custom model directory** in the settings card). When set, that directory is used directly and the plugin never downloads or hash-checks its own copy. STT directories need `model.int8.onnx` (or `model.onnx`) and `tokens.txt` for the matching SenseVoice / Paraformer format; VITS directories need `model.onnx`, `lexicon.txt`, `tokens.txt` and optionally `date.fst`, `phone.fst`, `number.fst`. A missing required file produces `invalid_model_dir` before any worker starts.
 
 ### OpenAI-compatible local servers
 

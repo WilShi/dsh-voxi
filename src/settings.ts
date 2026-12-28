@@ -3,17 +3,18 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** Supported wire protocols. `openai` = POST {baseUrl}/audio/transcriptions and /audio/speech. */
-export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax', 'local-sensevoice', 'local-vits'] as const
+export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax', 'local-sensevoice', 'local-paraformer', 'local-vits'] as const
 export type Protocol = (typeof SUPPORTED_PROTOCOLS)[number]
 
 export function isLocalProtocol(protocol: string): boolean {
-  return protocol === 'local-sensevoice' || protocol === 'local-vits'
+  return protocol === 'local-sensevoice' || protocol === 'local-paraformer' || protocol === 'local-vits'
 }
 
 export interface SttConfig {
   baseUrl: string
   path?: string
   model: string
+  modelDir?: string
   apiKey?: string
   apiKeyHeader?: string
   apiKeyPrefix?: string
@@ -31,6 +32,7 @@ export interface TtsConfig {
   baseUrl: string
   path?: string
   model: string
+  modelDir?: string
   apiKey?: string
   apiKeyHeader?: string
   apiKeyPrefix?: string
@@ -213,6 +215,7 @@ function parseStt(raw: unknown, path: string, prev?: SttConfig | null, clear = f
   const out: SttConfig = {
     baseUrl,
     model,
+    modelDir: raw.modelDir === undefined ? prev?.modelDir : (optString(raw.modelDir, 500) || undefined),
     path: checkPath(raw.path),
     apiKey,
     apiKeyHeader: checkHeaderName(raw.apiKeyHeader, 'Authorization'),
@@ -251,6 +254,7 @@ function parseTts(raw: unknown, path: string, prev?: TtsConfig | null, clear = f
   const out: TtsConfig = {
     baseUrl,
     model,
+    modelDir: raw.modelDir === undefined ? prev?.modelDir : (optString(raw.modelDir, 500) || undefined),
     path: checkPath(raw.path),
     apiKey,
     apiKeyHeader: checkHeaderName(raw.apiKeyHeader, 'Authorization'),

@@ -27,7 +27,7 @@ test('every built-in preset validates and selects defaults', () => {
 
 test('presets cover expected cloud providers', () => {
   const ids = PRESETS.map((p) => p.id)
-  for (const id of ['openai', 'siliconflow', 'groq', 'openrouter', 'fish-audio', 'xiaomi-mimo', 'minimax', 'elevenlabs', 'local-sensevoice', 'local-vits', 'local-whisper-server', 'local-kokoro-server']) assert.ok(ids.includes(id), id)
+  for (const id of ['openai', 'siliconflow', 'groq', 'openrouter', 'fish-audio', 'xiaomi-mimo', 'minimax', 'elevenlabs', 'local-paraformer', 'local-sensevoice', 'local-vits', 'local-whisper-server', 'local-kokoro-server']) assert.ok(ids.includes(id), id)
 })
 
 test('unknown protocol and oversized extraBody are rejected', () => {

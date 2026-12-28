@@ -105,17 +105,24 @@ export const PRESETS: ProviderPreset[] = [
     tts: { baseUrl: 'https://api.elevenlabs.io', path: '/v1/text-to-speech/{voice_id}/stream', model: 'eleven_v4', voice: 'JBFqnCBsd6RMkjVDRZzb', responseFormat: 'mp3', apiKeyHeader: 'xi-api-key', apiKeyPrefix: '' },
   },
   {
+    id: 'local-paraformer',
+    name: '本地 Paraformer 轻量识别（内置）',
+    protocol: 'local-paraformer',
+    description: '插件内置轻量中文识别：Paraformer-zh-small int8（约 78 MB），体积小、启动快。首次使用需在设置页点击下载；也可填写自己的模型目录或改用云端/本地服务。',
+    stt: { baseUrl: '', model: 'paraformer-zh-small', language: 'zh' },
+  },
+  {
     id: 'local-sensevoice',
-    name: '本地 SenseVoice（内置识别）',
+    name: '本地 SenseVoice 高精度识别（内置）',
     protocol: 'local-sensevoice',
-    description: '插件内置本地识别：SenseVoiceSmall int8（约 239 MB）。首次使用需在设置页下载模型，之后可离线识别中/英/日/韩/粤语，音频不出本机。',
+    description: '插件内置高精度识别：SenseVoiceSmall int8（约 239 MB，支持中/英/日/韩/粤语并自动添加标点）。首次使用需点击下载；追求更小体积可选 Paraformer 轻量识别。',
     stt: { baseUrl: '', model: 'sensevoice-small', language: 'zh' },
   },
   {
     id: 'local-vits',
     name: '本地 VITS 中文朗读（内置合成）',
     protocol: 'local-vits',
-    description: '插件内置本地合成：VITS 中文模型 vits-zh-ll（约 122 MB，含 5 个说话人）。首次使用需在设置页下载模型，之后可离线朗读中文，文本不出本机。',
+    description: '插件内置本地合成：VITS 中文模型 vits-zh-ll（约 116 MB，含 5 个说话人）。首次使用需点击下载；也可以填写自己的 VITS 模型目录或连接本地 TTS 服务。',
     tts: { baseUrl: '', model: 'vits-zh-ll', voice: 'suyingxue', responseFormat: 'wav', speed: 1 },
   },
   {

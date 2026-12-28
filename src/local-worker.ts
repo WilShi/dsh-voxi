@@ -1,13 +1,13 @@
 // Local speech worker: runs in a forked child process so SenseVoice / VITS inference never blocks the DSH host thread.
 import sherpa from 'sherpa-onnx-node'
 
-interface InitMessage { id: number; type: 'init'; engine: 'sensevoice' | 'vits'; paths: Record<string, string> }
+interface InitMessage { id: number; type: 'init'; engine: 'sensevoice' | 'paraformer' | 'vits'; paths: Record<string, string> }
 interface TranscribeMessage { id: number; type: 'transcribe'; audio: Uint8Array | Buffer }
 interface SynthesizeMessage { id: number; type: 'synthesize'; text: string; sid: number; speed: number }
 interface ShutdownMessage { id: number; type: 'shutdown' }
 type WorkerMessage = InitMessage | TranscribeMessage | SynthesizeMessage | ShutdownMessage
 
-let engine: 'sensevoice' | 'vits' | null = null
+let engine: 'sensevoice' | 'paraformer' | 'vits' | null = null
 let recognizer: any = null
 let tts: any = null
 let GenerationConfig: any = null
@@ -90,6 +90,17 @@ async function handle(msg: WorkerMessage): Promise<void> {
           featConfig: { sampleRate: 16000, featureDim: 80 },
           modelConfig: {
             senseVoice: { model: paths.model, language: '', useInverseTextNormalization: 1, useItn: 1 },
+            tokens: paths.tokens,
+            numThreads: 2,
+            provider: 'cpu',
+            debug: 0,
+          },
+        })
+      } else if (engine === 'paraformer') {
+        recognizer = new sherpa.OfflineRecognizer({
+          featConfig: { sampleRate: 16000, featureDim: 80 },
+          modelConfig: {
+            paraformer: { model: paths.model },
             tokens: paths.tokens,
             numThreads: 2,
             provider: 'cpu',

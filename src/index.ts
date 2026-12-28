@@ -75,7 +75,7 @@ function sendError(res: ServerResponse, e: unknown): void {
   if (res.headersSent) { try { res.end() } catch { /* ignore */ } return }
   if (e instanceof HttpError) return sendJson(res, e.status, { ok: false, code: e.code, error: e.message })
   if (e instanceof SettingsError) return sendJson(res, 400, { ok: false, code: 'invalid_settings', error: e.message })
-  if (e instanceof ProviderRequestError) return sendJson(res, e.code === 'model_not_prepared' ? 400 : 502, { ok: false, code: e.code || 'provider_error', error: describeProviderError(e) })
+  if (e instanceof ProviderRequestError) return sendJson(res, (e.code === 'model_not_prepared' || e.code === 'invalid_model_dir') ? 400 : 502, { ok: false, code: e.code || 'provider_error', error: describeProviderError(e) })
   console.warn('[dsh-cloud-voice] request failed:', sanitizeProviderError(e))
   sendJson(res, 500, { ok: false, code: 'internal', error: 'internal error' })
 }
@@ -270,7 +270,7 @@ export function apply(ctx: HostContext): void {
         ttsControllers.add(controller)
         try {
           const result = provider.protocol === 'local-vits'
-            ? await localSpeech.synthesize(job.text, { voice: provider.tts.voice, speed: provider.tts.speed, signal: controller.signal })
+            ? await localSpeech.synthesize(job.text, { voice: provider.tts.voice, speed: provider.tts.speed, modelDir: provider.tts.modelDir, signal: controller.signal })
             : await callTts(provider, job.text, { signal: controller.signal })
           if (job.sessionId !== activeVoiceSession || job.epoch !== speakEpoch) continue
           if (isSuppressed(job.sessionId, job.streamId, job.turn)) continue
@@ -468,8 +468,9 @@ export function apply(ctx: HostContext): void {
     const requestedLanguage = typeof body.language === 'string' ? body.language.slice(0, 20) : ''
     const language = requestedLanguage || provider.stt.language || settings.behavior.language
     const prompt = typeof body.prompt === 'string' ? body.prompt.slice(0, 1000) : undefined
-    const text = provider.protocol === 'local-sensevoice'
-      ? await localSpeech.transcribe(audio)
+    const localEngine = provider.protocol === 'local-sensevoice' ? 'sensevoice' : provider.protocol === 'local-paraformer' ? 'paraformer' : null
+    const text = localEngine
+      ? await localSpeech.transcribe(audio, { engine: localEngine, modelDir: provider.stt.modelDir })
       : await callStt(provider, audio, { language, mime, prompt })
     sendJson(res, 200, { ok: true, text })
   })
@@ -486,7 +487,7 @@ export function apply(ctx: HostContext): void {
     if (text.length > MAX_TTS_PREVIEW_CHARS) throw new HttpError(400, 'text_too_long', `text must be <= ${MAX_TTS_PREVIEW_CHARS} characters`)
     const voice = typeof body.voice === 'string' && body.voice.trim() ? body.voice.trim().slice(0, 200) : undefined
     const result = provider.protocol === 'local-vits'
-      ? await localSpeech.synthesize(text, { voice: voice || provider.tts.voice || undefined, speed: provider.tts.speed })
+      ? await localSpeech.synthesize(text, { voice: voice || provider.tts.voice || undefined, speed: provider.tts.speed, modelDir: provider.tts.modelDir })
       : await callTts(provider, text, { voice })
     sendAudio(res, result.audio, result.mime)
   })
@@ -506,7 +507,7 @@ export function apply(ctx: HostContext): void {
     assertPost(req)
     const body = requireRecord(await readJson(req))
     const engine = body.engine
-    if (engine !== 'sensevoice' && engine !== 'vits') throw new HttpError(400, 'bad_engine', 'engine must be sensevoice or vits')
+    if (engine !== 'sensevoice' && engine !== 'paraformer' && engine !== 'vits') throw new HttpError(400, 'bad_engine', 'engine must be sensevoice, paraformer or vits')
     void localSpeech.prepare(engine).catch(() => {})
     sendJson(res, 200, { ok: true, model: localSpeech.modelStatus(engine) })
   })

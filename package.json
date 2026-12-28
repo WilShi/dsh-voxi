@@ -1,7 +1,7 @@
 {
   "name": "dsh-cloud-voice",
   "version": "0.2.0",
-  "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: OpenAI-compatible and built-in cloud providers, offline SenseVoice recognition, VITS Chinese speech, auto-send and voice barge-in.",
+  "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: cloud providers, optional offline Paraformer/SenseVoice recognition and VITS Chinese speech, custom model directories, auto-send and voice barge-in.",
   "license": "MIT",
   "author": {
     "name": "WilShi",

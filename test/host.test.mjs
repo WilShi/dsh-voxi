@@ -244,7 +244,7 @@ test('barge-in suppresses only the current stream; a steered continuation in the
 test('local model endpoints report status and reject use before preparation', async () => {
   const models = await json('GET', '/models')
   assert.equal(models.status, 200)
-  assert.deepEqual(models.data.models.map((m) => m.engine), ['sensevoice', 'vits'])
+  assert.deepEqual(models.data.models.map((m) => m.engine), ['sensevoice', 'paraformer', 'vits'])
   assert.ok(models.data.models.every((m) => m.installed === false))
   assert.deepEqual(models.data.voices.map((v) => v.id), ['suyingxue', 'gunian', 'fushiyu', 'bingjiao', 'bazong'])
   const bad = await json('POST', '/models/prepare', { engine: 'nope' })

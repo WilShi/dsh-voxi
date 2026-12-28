@@ -766,7 +766,8 @@ export function VoiceSettingsView(): React.ReactElement {
     try {
       const res = await postJson('/models/prepare', { engine })
       if (res?.model) setModelInfo((prev) => ({ ...prev, models: prev.models.map((m: any) => (m.engine === engine ? res.model : m)) }))
-      setStatus({ kind: 'info', text: T(`开始下载本地模型（${engine === 'sensevoice' ? 'SenseVoice 识别' : 'VITS 朗读'}）…`, `Downloading local model (${engine})…`, lang) })
+      const label = engine === 'sensevoice' ? T('SenseVoice 高精度识别', 'SenseVoice (high accuracy)', lang) : engine === 'paraformer' ? T('Paraformer 轻量识别', 'Paraformer (lightweight)', lang) : T('VITS 中文朗读', 'VITS Chinese TTS', lang)
+      setStatus({ kind: 'info', text: T(`开始下载本地模型（${label}）…`, `Downloading local model (${label})…`, lang) })
       void loadModels()
     } catch (e) {
       setStatus({ kind: 'err', text: errorMessage(e) })
@@ -776,10 +777,11 @@ export function VoiceSettingsView(): React.ReactElement {
   const renderEndpoint = (p: any, kind: 'stt' | 'tts'): React.ReactNode => {
     const ep = p[kind]
     if (!ep) return null
-    const localEngine = p.protocol === 'local-sensevoice' ? 'sensevoice' : p.protocol === 'local-vits' ? 'vits' : null
+    const localEngine = p.protocol === 'local-sensevoice' ? 'sensevoice' : p.protocol === 'local-paraformer' ? 'paraformer' : p.protocol === 'local-vits' ? 'vits' : null
     if (localEngine) {
       const model = modelInfo.models.find((m: any) => m.engine === localEngine)
       const installed = Boolean(model?.installed)
+      const customDir = typeof ep.modelDir === 'string' ? ep.modelDir.trim() : ''
       const phase = String(model?.phase || 'idle')
       const totalBytes = Number(model?.totalBytes || 0)
       const pct = totalBytes > 0 ? Math.min(100, Math.round((Number(model?.completedBytes || 0) / totalBytes) * 100)) : 0
@@ -788,8 +790,10 @@ export function VoiceSettingsView(): React.ReactElement {
       return (
         <div key={kind} style={{ marginTop: 12 }}>
           <div className="dshcv-section-title" style={{ marginTop: 4 }}>
-            {kind === 'stt' ? T('内置本地语音识别（SenseVoice）', 'Built-in local STT (SenseVoice)', lang) : T('内置本地语音合成（VITS）', 'Built-in local TTS (VITS)', lang)}
-            {' '}<span className="dshcv-tag">{installed ? T('模型已就绪', 'Model ready', lang) : T('需要下载模型', 'Model download needed', lang)}</span>
+            {kind === 'stt'
+              ? (p.protocol === 'local-paraformer' ? T('内置本地语音识别（Paraformer 轻量）', 'Built-in local STT (Paraformer, lightweight)', lang) : T('内置本地语音识别（SenseVoice 高精度）', 'Built-in local STT (SenseVoice, high accuracy)', lang))
+              : T('内置本地语音合成（VITS 中文朗读）', 'Built-in local TTS (VITS Chinese)', lang)}
+            {' '}<span className="dshcv-tag">{customDir ? T('使用自定义模型目录', 'Custom model directory', lang) : installed ? T('模型已就绪', 'Model ready', lang) : T('需要下载模型（可选）', 'Download optional', lang)}</span>
           </div>
           <div className="dshcv-hint">{model?.description || T('本地模型首次使用前需要下载。', 'The local model must be downloaded before first use.', lang)}</div>
           <div className="dshcv-row">
@@ -800,7 +804,7 @@ export function VoiceSettingsView(): React.ReactElement {
             {kind === 'stt' ? (
               <div className="dshcv-field">
                 <label>{T('识别语言', 'Language', lang)}</label>
-                <input className="dshcv-input" value="auto (zh / en / ja / ko / yue)" disabled />
+                <input className="dshcv-input" value={p.protocol === 'local-paraformer' ? T('中文为主（轻量模型）', 'Chinese (lightweight model)', lang) : 'auto (zh / en / ja / ko / yue)'} disabled />
               </div>
             ) : (
               <>
@@ -817,6 +821,18 @@ export function VoiceSettingsView(): React.ReactElement {
               </>
             )}
           </div>
+          <div className="dshcv-row" style={{ marginTop: 8 }}>
+            <div className="dshcv-field" style={{ flex: '1 1 340px' }}>
+              <label>{T('自定义模型目录（可选；留空则使用插件下载的内置模型）', 'Custom model directory (optional; blank = plugin-managed model)', lang)}</label>
+              <input className="dshcv-input" value={ep.modelDir || ''} spellCheck={false} placeholder={kind === 'stt' ? '~/models/sensevoice' : '~/models/vits-zh-ll'} onChange={(e) => updateEndpoint(p.id, kind, 'modelDir', e.target.value)} />
+            </div>
+          </div>
+          {customDir ? (
+            <div className="dshcv-model-box">
+              <div className="dshcv-model-line">{T('使用你自己的模型目录，不会下载或校验插件内置模型；请确认目录内为 sherpa-onnx 对应格式的模型文件。', 'Using your own model directory: no plugin download or hash check; make sure it contains the matching sherpa-onnx model files.', lang)}</div>
+              <div className="dshcv-model-line">{customDir}</div>
+            </div>
+          ) : (
           <div className="dshcv-model-box">
             {busy ? (
               <>
@@ -829,13 +845,14 @@ export function VoiceSettingsView(): React.ReactElement {
               <div className="dshcv-model-line">✓ {T(`模型已就绪（约 ${totalMB} MB），离线可用`, `Model ready (~${totalMB} MB), available offline`, lang)}</div>
             ) : (
               <>
-                <div className="dshcv-model-line">{T(`尚未下载本地模型（约 ${totalMB} MB）。点击后由宿主下载并校验。`, `Local model not downloaded (~${totalMB} MB). The host downloads and verifies it.`, lang)}</div>
+                <div className="dshcv-model-line">{T(`尚未下载本地模型（约 ${totalMB} MB，可选）。只有点击下面按钮才会联网下载并校验；也可以改用云端服务、本机服务或上面的自定义模型目录。`, `Local model not downloaded (~${totalMB} MB, optional). Nothing is downloaded until you click below; you can also use a cloud provider, a local server, or a custom model directory above.`, lang)}</div>
                 {model?.error && <div className="dshcv-model-line dshcv-err">{model.error}</div>}
-                <button type="button" className="dshcv-btn dshcv-btn-primary" onClick={() => { void prepareModel(localEngine) }}>{T('下载并准备本地模型', 'Download and prepare local model', lang)}</button>
+                <button type="button" className="dshcv-btn dshcv-btn-primary" onClick={() => { void prepareModel(localEngine) }}>{T('下载并准备本地模型（可选）', 'Download and prepare local model (optional)', lang)}</button>
               </>
             )}
           </div>
-          {installed && !busy && (
+          )}
+          {!customDir && installed && !busy && (
             <button type="button" className="dshcv-btn" style={{ marginTop: 8 }} disabled={saving} onClick={() => { void prepareModel(localEngine) }}>{T('重新校验模型', 'Verify model again', lang)}</button>
           )}
         </div>
@@ -943,7 +960,7 @@ export function VoiceSettingsView(): React.ReactElement {
       {draft && (
         <>
           <div className="dshcv-section-title">{T('本地模型', 'Local models', lang)}</div>
-          <div className="dshcv-hint">{T('内置 SenseVoice（识别）与 VITS（中文朗读）由插件下载并在本机离线运行；也可连接你本机的 Whisper / Kokoro 服务。', 'Built-in SenseVoice (STT) and VITS (Chinese TTS) are downloaded by the plugin and run offline on this machine; local Whisper/Kokoro servers can also be connected.', lang)}</div>
+          <div className="dshcv-hint">{T('本地模型全部为可选：不下载也能直接使用云端或自建服务。内置轻量识别 Paraformer（约 78 MB）、高精度识别 SenseVoice（约 239 MB）与中文朗读 VITS（约 116 MB），只有点击下载时才会联网获取；也可以填写自己的模型目录，或连接本机 Whisper / Kokoro 服务。', 'All local models are optional: you can use cloud or self-hosted services without downloading anything. Built-in options are lightweight Paraformer STT (~78 MB), high-accuracy SenseVoice STT (~239 MB) and VITS Chinese TTS (~116 MB); nothing is downloaded until you click. You can also point to your own model directory or connect local Whisper / Kokoro servers.', lang)}</div>
           <div className="dshcv-row">
             {presets.filter((pr) => pr.id.startsWith('local-')).map((pr) => {
               const exists = providers.some((p: any) => p.id === pr.id)
@@ -985,7 +1002,7 @@ export function VoiceSettingsView(): React.ReactElement {
                 </div>
                 <div className="dshcv-field" style={{ flex: '0 1 180px' }}>
                   <label>{T('协议', 'Protocol', lang)}</label>
-                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax', 'local-sensevoice': '内置本地识别', 'local-vits': '内置本地合成' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
+                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax', 'local-paraformer': '内置本地识别（轻量）', 'local-sensevoice': '内置本地识别（高精度）', 'local-vits': '内置本地合成' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
                 </div>
               </div>
               {renderEndpoint(p, 'stt')}

@@ -123,3 +123,9 @@ Other OpenAI-compatible cloud gateways work with the **Custom provider** option:
 - Xiaomi MiMo: <https://mimo.mi.com/docs/en-US/api/audio/tts-post.md> · <https://mimo.mi.com/docs/en-US/api/audio/Speech-Recognition-post.md>
 - MiniMax: <https://platform.minimax.io/docs/api-reference/speech-to-text> · <https://platform.minimax.io/docs/api-reference/speech-t2a-http>
 - ElevenLabs: <https://elevenlabs.io/docs/api-reference/text-to-speech/convert> · <https://elevenlabs.io/docs/api-reference/speech-to-text/convert>
+
+- sherpa-onnx runtime: <https://github.com/k2-fsa/sherpa-onnx>
+- Paraformer-zh-small model: <https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09>
+- SenseVoiceSmall model: <https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17>
+- MeloTTS zh_en model: <https://huggingface.co/csukuangfj/vits-melo-tts-zh_en>
+- VITS zh-ll model: <https://huggingface.co/csukuangfj/sherpa-onnx-vits-zh-ll>

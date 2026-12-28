@@ -123,3 +123,9 @@
 - 小米 MiMo：<https://mimo.mi.com/docs/en-US/api/audio/tts-post.md> · <https://mimo.mi.com/docs/en-US/api/audio/Speech-Recognition-post.md>
 - MiniMax：<https://platform.minimax.io/docs/api-reference/speech-to-text> · <https://platform.minimax.io/docs/api-reference/speech-t2a-http>
 - ElevenLabs：<https://elevenlabs.io/docs/api-reference/text-to-speech/convert> · <https://elevenlabs.io/docs/api-reference/speech-to-text/convert>
+
+- sherpa-onnx 运行时：<https://github.com/k2-fsa/sherpa-onnx>
+- Paraformer-zh-small 模型：<https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-small-2024-03-09>
+- SenseVoiceSmall 模型：<https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17>
+- MeloTTS zh_en 模型：<https://huggingface.co/csukuangfj/vits-melo-tts-zh_en>
+- VITS zh-ll 模型：<https://huggingface.co/csukuangfj/sherpa-onnx-vits-zh-ll>

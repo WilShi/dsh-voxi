@@ -3,8 +3,12 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /** Supported wire protocols. `openai` = POST {baseUrl}/audio/transcriptions and /audio/speech. */
-export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax'] as const
+export const SUPPORTED_PROTOCOLS = ['openai', 'xiaomi-chat-audio', 'elevenlabs', 'minimax', 'local-sensevoice', 'local-vits'] as const
 export type Protocol = (typeof SUPPORTED_PROTOCOLS)[number]
+
+export function isLocalProtocol(protocol: string): boolean {
+  return protocol === 'local-sensevoice' || protocol === 'local-vits'
+}
 
 export interface SttConfig {
   baseUrl: string
@@ -196,10 +200,10 @@ function checkExtraBody(raw: unknown, path: string): Record<string, unknown> | u
   return JSON.parse(json) as Record<string, unknown>
 }
 
-function parseStt(raw: unknown, path: string, prev?: SttConfig | null, clear = false): SttConfig {
+function parseStt(raw: unknown, path: string, prev?: SttConfig | null, clear = false, local = false): SttConfig {
   if (!isRecord(raw)) throw new SettingsError(`${path} must be an object`)
-  const baseUrl = checkBaseUrl(raw.baseUrl)
-  const model = optString(raw.model, 200)
+  const baseUrl = local ? (typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '') : checkBaseUrl(raw.baseUrl)
+  const model = optString(raw.model, 200) || (local ? 'local' : '')
   if (!model) throw new SettingsError(`${path}.model is required`)
   let apiKey = checkKey(raw.apiKey, `${path}.apiKey`)
   if (apiKey === undefined) {
@@ -223,10 +227,10 @@ function parseStt(raw: unknown, path: string, prev?: SttConfig | null, clear = f
   return stripUndefined(out)
 }
 
-function parseTts(raw: unknown, path: string, prev?: TtsConfig | null, clear = false): TtsConfig {
+function parseTts(raw: unknown, path: string, prev?: TtsConfig | null, clear = false, local = false): TtsConfig {
   if (!isRecord(raw)) throw new SettingsError(`${path} must be an object`)
-  const baseUrl = checkBaseUrl(raw.baseUrl)
-  const model = optString(raw.model, 200)
+  const baseUrl = local ? (typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '') : checkBaseUrl(raw.baseUrl)
+  const model = optString(raw.model, 200) || (local ? 'local' : '')
   if (!model) throw new SettingsError(`${path}.model is required`)
   let apiKey = checkKey(raw.apiKey, `${path}.apiKey`)
   if (apiKey === undefined) {
@@ -274,8 +278,9 @@ function parseProvider(raw: unknown, idx: number, prev?: ProviderConfig, clear: 
   if (!id || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) throw new SettingsError(`${path}.id must be lowercase letters, digits, - or _ (max 32)`)
   const name = optString(raw.name, 80) || id
   const protocol = oneOf(raw.protocol, SUPPORTED_PROTOCOLS, `${path}.protocol`)
-  const stt = raw.stt === null || raw.stt === undefined ? null : parseStt(raw.stt, `${path}.stt`, prev?.stt, clear.has(`${id}:stt`))
-  const tts = raw.tts === null || raw.tts === undefined ? null : parseTts(raw.tts, `${path}.tts`, prev?.tts, clear.has(`${id}:tts`))
+  const local = isLocalProtocol(protocol)
+  const stt = raw.stt === null || raw.stt === undefined ? null : parseStt(raw.stt, `${path}.stt`, prev?.stt, clear.has(`${id}:stt`), local)
+  const tts = raw.tts === null || raw.tts === undefined ? null : parseTts(raw.tts, `${path}.tts`, prev?.tts, clear.has(`${id}:tts`), local)
   if (!stt && !tts) throw new SettingsError(`${path} needs at least one of stt or tts`)
   return { id, name, protocol, stt, tts }
 }

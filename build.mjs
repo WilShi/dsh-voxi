@@ -8,7 +8,7 @@ const PKG_ID = pkg.name
 const outdir = join(root, 'lib')
 mkdirSync(outdir, { recursive: true })
 
-// Host half: plain ESM Cordis plugin; no third-party runtime dependencies.
+// Host half: plain ESM Cordis plugin (local model inference runs in the forked worker below).
 await build({
   entryPoints: [join(root, 'src/index.ts')],
   outfile: join(outdir, 'index.js'),
@@ -30,4 +30,12 @@ await build({
   logLevel: 'info',
 })
 
-console.log('[dsh-cloud-voice] build done: lib/index.js + lib/client.js')
+// Local speech worker: child process that loads sherpa-onnx-node for SenseVoice / VITS.
+await build({
+  entryPoints: [join(root, 'src/local-worker.ts')],
+  outfile: join(outdir, 'local-worker.cjs'),
+  bundle: true, format: 'cjs', platform: 'node', target: 'node22',
+  external: ['sherpa-onnx-node', 'node:*'], logLevel: 'info',
+})
+
+console.log('[dsh-cloud-voice] build done: lib/index.js + lib/client.js + lib/local-worker.cjs')

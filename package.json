@@ -1,7 +1,7 @@
 {
   "name": "dsh-cloud-voice",
-  "version": "0.1.0",
-  "description": "Hands-free cloud voice conversations for DeepSeek Harness: configurable STT/TTS providers, auto-send, sentence TTS and voice barge-in. | DeepSeek Harness 云语音对话插件：自定义云端 STT/TTS 服务商，自动发送、逐句朗读、开口打断。",
+  "version": "0.2.0",
+  "description": "Hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: OpenAI-compatible and built-in cloud providers, offline SenseVoice recognition, VITS Chinese speech, auto-send and voice barge-in.",
   "license": "MIT",
   "author": {
     "name": "WilShi",
@@ -27,6 +27,7 @@
   },
   "files": [
     "lib/index.js",
+    "lib/local-worker.cjs",
     "lib/client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -35,13 +36,15 @@
     "README.md",
     "README.zh.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs",
-    "prepack": "node build.mjs"
+    "prepack": "node build.mjs",
+    "test:local": "node test/local-real.mjs"
   },
   "engines": {
     "node": ">=22.18.0",
@@ -75,7 +78,17 @@
     "fish-audio",
     "elevenlabs",
     "minimax",
-    "xiaomi-mimo"
+    "xiaomi-mimo",
+    "local",
+    "offline",
+    "local-model",
+    "sensevoice",
+    "vits",
+    "sherpa-onnx",
+    "onnx",
+    "本地",
+    "离线",
+    "本地模型"
   ],
   "dsh": {
     "bundle": {
@@ -105,5 +118,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "sherpa-onnx-node": "^2.0.4"
   }
 }

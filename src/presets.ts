@@ -104,4 +104,32 @@ export const PRESETS: ProviderPreset[] = [
     stt: { baseUrl: 'https://api.elevenlabs.io', path: '/v1/speech-to-text', model: 'scribe_v3', language: 'zh', languageField: 'language_code', apiKeyHeader: 'xi-api-key', apiKeyPrefix: '' },
     tts: { baseUrl: 'https://api.elevenlabs.io', path: '/v1/text-to-speech/{voice_id}/stream', model: 'eleven_v4', voice: 'JBFqnCBsd6RMkjVDRZzb', responseFormat: 'mp3', apiKeyHeader: 'xi-api-key', apiKeyPrefix: '' },
   },
+  {
+    id: 'local-sensevoice',
+    name: '本地 SenseVoice（内置识别）',
+    protocol: 'local-sensevoice',
+    description: '插件内置本地识别：SenseVoiceSmall int8（约 239 MB）。首次使用需在设置页下载模型，之后可离线识别中/英/日/韩/粤语，音频不出本机。',
+    stt: { baseUrl: '', model: 'sensevoice-small', language: 'zh' },
+  },
+  {
+    id: 'local-vits',
+    name: '本地 VITS 中文朗读（内置合成）',
+    protocol: 'local-vits',
+    description: '插件内置本地合成：VITS 中文模型 vits-zh-ll（约 122 MB，含 5 个说话人）。首次使用需在设置页下载模型，之后可离线朗读中文，文本不出本机。',
+    tts: { baseUrl: '', model: 'vits-zh-ll', voice: 'suyingxue', responseFormat: 'wav', speed: 1 },
+  },
+  {
+    id: 'local-whisper-server',
+    name: '本地 Whisper 服务（OpenAI 兼容）',
+    protocol: 'openai',
+    description: '连接本机运行的 OpenAI 兼容语音识别服务，例如 whisper.cpp、faster-whisper 或 LocalAI。把 Base URL 改成你的本地服务地址即可。',
+    stt: { baseUrl: 'http://127.0.0.1:8000/v1', model: 'whisper-1', language: 'zh' },
+  },
+  {
+    id: 'local-kokoro-server',
+    name: '本地 Kokoro 服务（OpenAI 兼容）',
+    protocol: 'openai',
+    description: '连接本机运行的 OpenAI 兼容语音合成服务，例如 Kokoro-FastAPI 或 LocalAI（默认 http://127.0.0.1:8880/v1）。插件不代管该服务，请先自行启动。',
+    tts: { baseUrl: 'http://127.0.0.1:8880/v1', model: 'kokoro', voice: 'zf_xiaobei', responseFormat: 'mp3' },
+  },
 ]

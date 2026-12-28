@@ -241,3 +241,23 @@ test('barge-in suppresses only the current stream; a steered continuation in the
   stop()
   await json('POST', '/toggle', { sessionId: 'sess-a', on: false })
 })
+test('local model endpoints report status and reject use before preparation', async () => {
+  const models = await json('GET', '/models')
+  assert.equal(models.status, 200)
+  assert.deepEqual(models.data.models.map((m) => m.engine), ['sensevoice', 'vits'])
+  assert.ok(models.data.models.every((m) => m.installed === false))
+  assert.deepEqual(models.data.voices.map((v) => v.id), ['suyingxue', 'gunian', 'fushiyu', 'bingjiao', 'bazong'])
+  const bad = await json('POST', '/models/prepare', { engine: 'nope' })
+  assert.equal(bad.status, 400)
+  // Configure the built-in local engines and call them without models.
+  const saved = await json('POST', '/settings', {
+    providers: [{ id: 'local-sensevoice', name: 'Local SenseVoice', protocol: 'local-sensevoice', stt: { baseUrl: '', model: 'sensevoice-small', language: 'zh' } }],
+    sttProviderId: 'local-sensevoice', ttsProviderId: '',
+  })
+  assert.equal(saved.status, 200)
+  const wav = Buffer.alloc(64); wav.write('RIFF', 0); wav.write('WAVE', 8)
+  const stt = await json('POST', '/stt', { audioBase64: wav.toString('base64'), mime: 'audio/wav' })
+  assert.equal(stt.status, 400)
+  assert.equal(stt.data.code, 'model_not_prepared')
+  assert.match(stt.data.error, /本地模型/)
+})

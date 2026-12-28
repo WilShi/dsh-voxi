@@ -1,14 +1,14 @@
 # dsh-cloud-voice
 
-给你自己的云端语音服务商接上 DeepSeek Harness（DSH），像豆包一样免手对话：点一下麦克风开始说，停顿自动发送，回复逐句朗读；助手思考、执行或朗读时，你可以直接开口打断或插话。
+给你的云端语音服务商或本地语音模型接上 DeepSeek Harness（DSH），像豆包一样免手对话：点一下麦克风开始说，停顿自动发送，回复逐句朗读；助手思考、执行或朗读时，你可以直接开口打断或插话。
 
 [English](README.md) · [更新记录](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
-> 独立原创社区插件：独立代码库，不基于任何现有语音插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由与 API 级测试已验证；构建环境未能做界面截图验证）。
+> 独立原创社区插件：独立代码库，不基于任何现有语音插件，与 DeepSeek 官方无关，也未获其背书。面向 DSH `0.4.0-rc.1`，已在 macOS（Apple Silicon）的 DSH 0.4.0-rc.1 上完成安装与加载（宿主路由、API 级测试以及真实本地 VITS → SenseVoice 往返已在 macOS arm64 验证；构建环境未能做界面截图验证）。
 
 ## 为什么用它
 
-- **STT / TTS 都换成你自己的云服务**：语音识别与语音合成都调用你配置的服务商 API，不内置任何本地语音模型，也不锁定厂商。
+- **云端与本地模型都支持**：STT/TTS 既可以调用你配置的云服务商（OpenAI 兼容接口，以及小米 MiMo / MiniMax / ElevenLabs 专用适配），也可以直接运行**插件内置的离线模型**——SenseVoiceSmall 语音识别与 VITS 中文朗读，无需 Python、无需额外启动服务；还可以连接本机的 OpenAI 兼容 Whisper / Kokoro 服务。
 - **免手连续对话**：常开麦克风 + 能量 VAD 断句，停顿后自动发送，可选唤醒词。
 - **可被打断的朗读**：宿主只旁路观察当前语音会话的最终回复文本流，按句切分并调用你的 TTS，音频经 SSE 流到浏览器按句播放；朗读时开口会立刻停止播放，转写完成后按“执行中插话方式”送达（`cancel` 取消当前任务、`steer` 插话、`queue` 排队）。
 - **执行中也能插话**：助手忙时说出新指令，可按设置以 `steer`（注入当前回合）、`cancel`（取消任务再发送）或 `queue`（等当前回合结束）方式送达。
@@ -19,7 +19,8 @@
 - DeepSeek Harness `0.4.0-rc.1` 及以上（0.4.x 系列；已在 macOS 桌面端验证，其他平台尚未验证）。
 - DSH 宿主上的 Node.js 22+。
 - 麦克风，以及支持 Web Audio / `getUserMedia` / `EventSource` 的 Chromium 浏览器环境（DSH 桌面端与 Web UI 均可）。
-- 至少一个 **OpenAI 兼容**的云端 STT 或 TTS 服务商；也可以指向你自己部署、实现同样接口的网关。
+- 云端语音：至少一个 **OpenAI 兼容**（或内置 MiMo / MiniMax / ElevenLabs）服务商用于 STT 和/或 TTS。
+- 内置本地语音：两个模型合计约 361 MB 磁盘空间（SenseVoice 约 239 MB + VITS 约 122 MB）、少量空闲 CPU 核心；`sherpa-onnx-node` 会自动安装对应平台的原生运行时（macOS arm64/x64、Linux x64/arm64、Windows x64/arm64）。不需要 Python 或编译器；目前仅 macOS arm64 做过端到端验证。
 
 ## 安装
 
@@ -51,9 +52,9 @@ dsh plugin --profile desktop add "$(pwd)"
 
 ## 配置
 
-1. 打开 **设置 → 云语音**。
-2. 从预设添加一个服务商（如 OpenAI、SiliconFlow 硅基流动、Groq），或添加 **自定义服务商**。
-3. 填写 Base URL、模型、音色与 API Key。已保存 Key 时再次保存请留空；勾选 **清除已保存的 API Key** 可删除。
+1. 打开 **设置 → 云语音**。预设分为 **本地模型** 与 **云服务商** 两组。
+2. 添加预设：内置本地语音选择 **本地 SenseVoice（内置识别）** 和/或 **本地 VITS 中文朗读（内置合成）**；云端选择 OpenAI / 硅基流动 / Groq 等，或 **自定义服务商**；本机已运行的 Whisper / Kokoro 服务可选择对应的“本地服务”预设。
+3. 云服务商填写 Base URL、模型、音色与 API Key；已保存 Key 时再次保存请留空，勾选 **清除已保存的 API Key** 可删除。内置本地模型在卡片里点击 **下载并准备本地模型**，等进度条完成（文件会做 SHA-256 校验）。
 4. 选择默认的 **STT** 与 **TTS** 服务商，点击 **保存设置**。可点 **试听已保存的 TTS** 验证当前保存的合成配置。
 5. 打开任意会话，输入框右侧会出现麦克风按钮。点击并允许麦克风权限后直接说话；再次点击（或按 `Esc`）结束语音模式。
 
@@ -61,7 +62,22 @@ dsh plugin --profile desktop add "$(pwd)"
 
 ## 服务商
 
-内置适配器遵循 OpenAI Audio API 约定。每个服务商可配置 Base URL、可选路径、模型、音色、API Key 请求头/前缀，以及 TTS 返回格式（`mp3`、`wav`、`opus`、`aac`、`flac`）。内置预设会自动填好非机密字段：
+### 本地模型
+
+插件内置两个由宿主自动下载并管理的离线模型（无需 Python、无需外部服务）：
+
+| 预设 | 协议 | 引擎 | 下载 | 说明 |
+|---|---|---|---|---|
+| 本地 SenseVoice（内置识别） | `local-sensevoice` | 基于 `sherpa-onnx-node` 的 SenseVoiceSmall int8 ONNX | 约 239 MB，2 个文件 | 离线识别中文 / 英文 / 日文 / 韩文 / 粤语，自动判断语言 |
+| 本地 VITS 中文朗读（内置合成） | `local-vits` | VITS `sherpa-onnx-vits-zh-ll` | 约 122 MB，7 个文件 | 离线中文朗读；说话人 `suyingxue`（素映雪）、`gunian`（顾念）、`fushiyu`（傅斯遇）、`bingjiao`（冰娇）、`bazong`（霸总）；语速 0.5–2.0 |
+
+模型按需从固定的 Hugging Face 修订版本下载（`hf-mirror.com` 作为备用源），下载后校验 SHA-256，缓存在 `$DSH_HOME/cloud-voice/models/`（可用 `$DSH_CLOUD_VOICE_MODELS` 自定义根目录，用 `$DSH_CLOUD_VOICE_MODEL_MIRROR` 指定下载源）。推理在独立子进程中运行，不阻塞 DSH 宿主，本地音频与文本不会离开本机。模型准备好后请重新进入语音模式，让下一次请求生效。模型权重由各自上游项目发布，再分发或商用前请核对其许可证。
+
+也可以通过 OpenAI 兼容适配器连接**本地服务**：**本地 Whisper 服务**（whisper.cpp / faster-whisper / LocalAI，例如 `http://127.0.0.1:8000/v1`）和 **本地 Kokoro 服务**（Kokoro-FastAPI / LocalAI，例如 `http://127.0.0.1:8880/v1`）。插件不代管这些服务，请按你的实际地址修改 Base URL、模型与音色。
+
+### 云端预设
+
+内置云端适配器遵循 OpenAI Audio API 约定（MiMo、MiniMax、ElevenLabs 另有专用适配器）。每个服务商可配置 Base URL、可选路径、模型、音色、API Key 请求头/前缀，以及 TTS 返回格式（`mp3`、`wav`、`opus`、`aac`、`flac`）。内置预设会自动填好非机密字段：
 
 | 预设 | 协议 | STT | TTS |
 |---|---|---|---|
@@ -111,7 +127,8 @@ dsh plugin --profile desktop add "$(pwd)"
 
 ## 隐私与安全
 
-- 麦克风音频在浏览器采集后发给 DSH 宿主，再由宿主只转发给已配置的 STT 服务商；当前语音会话的回复文本只发给已配置的 TTS 服务商。
+- 麦克风音频在浏览器采集后发给 DSH 宿主，再由宿主只转发给已配置的 STT 服务商；当前语音会话的回复文本只发给已配置的 TTS 服务商。选择内置本地模型时，音频与文本只在宿主本机处理，不会发送给任何云端语音服务商。
+- 本地模型文件位于 `$DSH_HOME/cloud-voice/models/`；只有在你点击 **下载并准备本地模型**（或调用 `POST /cloud-voice/models/prepare`）时才会联网下载模型。
 - API Key 存在宿主的 `$DSH_HOME/cloud-voice/settings.json`（权限 `0600`）。`GET /cloud-voice/config` 与 `/settings` 只返回 `hasKey` 标志，绝不返回密钥。
 - `/cloud-voice` 路由使用 DSH WebServer 默认的登录鉴权；POST 路由额外拒绝跨站 `Origin`。插件不包含遥测。
 - 音频只在内存中处理，不把录音或转写写入磁盘；边说边出字默认为关闭。
@@ -119,9 +136,11 @@ dsh plugin --profile desktop add "$(pwd)"
 ## 已知限制
 
 - 云端 STT 按句调用（每句一次请求）；只有开启可选的“边说边出字”才会发送多次中间请求。首包延迟取决于所选服务商。
+- 内置本地模型在独立子进程中用 CPU 推理：启动后的首次请求需要加载模型（数秒），之后生成速度取决于本机性能。内置 VITS 以中文为主（可读部分英文词），SenseVoice 自动识别其支持的语言；需要更低延迟或其他语言时，可使用云服务商或本地 OpenAI 兼容服务。
+- 本地模型（两个合计约 361 MB）按需联网从 Hugging Face 或 hf-mirror.com 下载；离线环境可提前把模型放入 `$DSH_HOME/cloud-voice/models/`。
 - 自动开口打断依赖浏览器回声消除与能量阈值；外放时可能自触发或打不断，建议耳机或手动模式。
 - `cancel` 先请求取消再排队发送新指令，时序取决于宿主多快收敛；`steer` 不会强制停止正在进行的工具调用。
-- 唤醒词匹配发生在云端转写之后，所以语音模式开启期间待机音频也会上传 STT（并按量计费）。
+- 唤醒词匹配发生在转写之后，所以语音模式开启期间待机音频也会送入 STT（云服务商可能按量计费；本地模型仅在本机处理）。
 - 阿里云百炼（DashScope Qwen-Audio）与火山引擎豆包语音使用各自的原生语音协议，本版尚未包含专用适配器；可先用 OpenAI 兼容网关或其他预设（见 [服务商说明](docs/PROVIDERS.zh.md)）。
 - 只朗读当前语音会话的回复；其他会话、子代理、标题与压缩等内部流不会被朗读。
 - 界面渲染已按 DSH 0.4 的 API 源码核对，但本环境无法做交互式浏览器截图验证；Windows/Linux 及旧版 DSH 尚未测试。
@@ -133,9 +152,10 @@ npm install
 npm run typecheck
 npm test
 npm run build
+npm run test:local   # 真实本地模型往返验证；需先准备好模型
 ```
 
-`lib/index.js`（宿主）与 `lib/client.js`（浏览器模块）是已提交的构建产物，npm 包发布的就是这两个文件；不要手动修改。
+`lib/index.js`（宿主）、`lib/client.js`（浏览器模块）与 `lib/local-worker.cjs`（sherpa-onnx 本地推理子进程）是已提交的构建产物，npm 包发布的就是这些文件；不要手动修改。
 
 ## 许可证
 

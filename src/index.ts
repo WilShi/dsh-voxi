@@ -1,8 +1,8 @@
 /**
  * dsh-cloud-voice host half.
  *
- * - authenticated HTTP routes under /cloud-voice for settings, cloud STT/TTS proxying and SSE
- * - lossless llm/stream tap for the active voice session: sentence-split -> cloud TTS -> SSE audio
+ * - authenticated HTTP routes under /cloud-voice for settings, cloud/local STT/TTS proxying, model setup and SSE
+ * - lossless llm/stream tap for the active voice session: sentence-split -> cloud or local TTS -> SSE audio
  * - API keys never leave the host process (browser receives only hasKey flags)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -20,9 +20,13 @@ import {
 import { ProviderRequestError, callStt, callTts, describeProviderError, sanitizeProviderError } from './providers.ts'
 import { SentenceSegmenter } from './segmenter.ts'
 import { PRESETS } from './presets.ts'
+import { LOCAL_MODEL_SPECS, LocalSpeech, VITS_VOICES } from './local.ts'
 
 export const name = 'dsh-cloud-voice'
 export const inject = ['webServer'] as const
+
+// Exported for tests and tooling; the DSH plugin entry itself only needs name/inject/apply.
+export { LOCAL_MODEL_SPECS, LocalSpeech, VITS_VOICES, localModelsRoot, vitsSpeakerSid } from './local.ts'
 
 const BASE = '/cloud-voice'
 const MAX_JSON_BYTES = 256 * 1024
@@ -71,7 +75,7 @@ function sendError(res: ServerResponse, e: unknown): void {
   if (res.headersSent) { try { res.end() } catch { /* ignore */ } return }
   if (e instanceof HttpError) return sendJson(res, e.status, { ok: false, code: e.code, error: e.message })
   if (e instanceof SettingsError) return sendJson(res, 400, { ok: false, code: 'invalid_settings', error: e.message })
-  if (e instanceof ProviderRequestError) return sendJson(res, 502, { ok: false, code: e.code || 'provider_error', error: describeProviderError(e) })
+  if (e instanceof ProviderRequestError) return sendJson(res, e.code === 'model_not_prepared' ? 400 : 502, { ok: false, code: e.code || 'provider_error', error: describeProviderError(e) })
   console.warn('[dsh-cloud-voice] request failed:', sanitizeProviderError(e))
   sendJson(res, 500, { ok: false, code: 'internal', error: 'internal error' })
 }
@@ -163,6 +167,8 @@ export function apply(ctx: HostContext): void {
       try { res.write(frame) } catch { sseClients.delete(res) }
     }
   }
+
+  const localSpeech = new LocalSpeech({ broadcast })
 
   const persist = (next: Settings): void => {
     saveSettings(next, settingsFilePath())
@@ -263,7 +269,9 @@ export function apply(ctx: HostContext): void {
         const controller = new AbortController()
         ttsControllers.add(controller)
         try {
-          const result = await callTts(provider, job.text, { signal: controller.signal })
+          const result = provider.protocol === 'local-vits'
+            ? await localSpeech.synthesize(job.text, { voice: provider.tts.voice, speed: provider.tts.speed, signal: controller.signal })
+            : await callTts(provider, job.text, { signal: controller.signal })
           if (job.sessionId !== activeVoiceSession || job.epoch !== speakEpoch) continue
           if (isSuppressed(job.sessionId, job.streamId, job.turn)) continue
           broadcast('audio', {
@@ -460,7 +468,9 @@ export function apply(ctx: HostContext): void {
     const requestedLanguage = typeof body.language === 'string' ? body.language.slice(0, 20) : ''
     const language = requestedLanguage || provider.stt.language || settings.behavior.language
     const prompt = typeof body.prompt === 'string' ? body.prompt.slice(0, 1000) : undefined
-    const text = await callStt(provider, audio, { language, mime, prompt })
+    const text = provider.protocol === 'local-sensevoice'
+      ? await localSpeech.transcribe(audio)
+      : await callStt(provider, audio, { language, mime, prompt })
     sendJson(res, 200, { ok: true, text })
   })
 
@@ -475,8 +485,30 @@ export function apply(ctx: HostContext): void {
     const text = body.text.trim()
     if (text.length > MAX_TTS_PREVIEW_CHARS) throw new HttpError(400, 'text_too_long', `text must be <= ${MAX_TTS_PREVIEW_CHARS} characters`)
     const voice = typeof body.voice === 'string' && body.voice.trim() ? body.voice.trim().slice(0, 200) : undefined
-    const result = await callTts(provider, text, { voice })
+    const result = provider.protocol === 'local-vits'
+      ? await localSpeech.synthesize(text, { voice: voice || provider.tts.voice || undefined, speed: provider.tts.speed })
+      : await callTts(provider, text, { voice })
     sendAudio(res, result.audio, result.mime)
+  })
+
+  route('/models', (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'method_not_allowed', 'GET required')
+    sendJson(res, 200, {
+      ok: true,
+      models: localSpeech.modelStatuses(),
+      voices: VITS_VOICES,
+      root: localSpeech.root,
+      sizes: { sensevoice: LOCAL_MODEL_SPECS.sensevoice.bytes, vits: LOCAL_MODEL_SPECS.vits.bytes },
+    })
+  })
+
+  route('/models/prepare', async (req, res) => {
+    assertPost(req)
+    const body = requireRecord(await readJson(req))
+    const engine = body.engine
+    if (engine !== 'sensevoice' && engine !== 'vits') throw new HttpError(400, 'bad_engine', 'engine must be sensevoice or vits')
+    void localSpeech.prepare(engine).catch(() => {})
+    sendJson(res, 200, { ok: true, model: localSpeech.modelStatus(engine) })
   })
 
   // Keep the session turn number for the active turn so stop-reading/cancel can mute the rest of that turn.
@@ -506,6 +538,7 @@ export function apply(ctx: HostContext): void {
     sseClients.clear()
     ttsQueue.length = 0
     abortTtsRequests()
+    localSpeech.dispose()
     activeVoiceSession = null
   })
 }

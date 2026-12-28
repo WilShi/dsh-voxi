@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 — 2026-12-28
+
+- Local models alongside cloud providers:
+  - Built-in **SenseVoiceSmall** (int8 ONNX) offline speech recognition via `sherpa-onnx-node`; supports Chinese, English, Japanese, Korean and Cantonese.
+  - Built-in **VITS Chinese** (`sherpa-onnx-vits-zh-ll`, 5 speakers) offline speech synthesis.
+  - Models are downloaded from Hugging Face (with hf-mirror fallback), SHA-256 verified, cached under `$DSH_HOME/cloud-voice/models/`, and run in a forked worker so the DSH host stays responsive.
+  - Settings page: Local models section with download/verify buttons, live progress, and voice/speed selection.
+  - New local-server presets for OpenAI-compatible Whisper (whisper.cpp / faster-whisper / LocalAI) and Kokoro (Kokoro-FastAPI / LocalAI) services.
+  - New Host routes `GET /cloud-voice/models` and `POST /cloud-voice/models/prepare`; `local-sensevoice` and `local-vits` protocols.
+- All 8 cloud presets and 4 protocols from 0.1.0 remain unchanged.
+- Tests: 39 Node tests; real local round-trip verified separately via `npm run test:local` (VITS synthesis → SenseVoice transcription).
+
 ## 0.1.0 — 2026-12-27
 
 - Initial release of `dsh-cloud-voice`.

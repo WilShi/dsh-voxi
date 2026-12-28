@@ -76,6 +76,23 @@
 **TTS** `POST {baseUrl}/v1/t2a_v2`，JSON 含 `model`、`text`、`stream: false`、`output_format: "hex"`、`voice_setting`（音色、语速）与 `audio_setting`（格式）。适配器把 `data.audio` 从 hex 解码为字节；可在 `extraBody` 里配置 `language_boost` 等 MiniMax 参数。
 
 ## 暂未内置的原生协议
+## 本地协议
+
+### `local-sensevoice` — 内置离线语音识别
+
+通过 `sherpa-onnx-node` 在独立子进程中运行 SenseVoiceSmall int8 ONNX（CPU，无需 Python）。宿主从固定修订版本 `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` 下载 `model.int8.onnx` 与 `tokens.txt` 到 `$DSH_HOME/cloud-voice/models/sensevoice/` 并做 SHA-256 校验。语言自动识别（中文、英文、日文、韩文、粤语），不会把服务商条目的 `language` 字段传给模型。`POST /cloud-voice/stt` 把录制的 16 kHz 单声道 WAV 交给子进程，返回 `{ text }`。模型准备由 `POST /cloud-voice/models/prepare`（`{ "engine": "sensevoice" }`）触发；进度通过 SSE 的 `model` 事件广播，也可用 `GET /cloud-voice/models` 查询。
+
+### `local-vits` — 内置离线中文语音合成
+
+在同类子进程中运行 VITS `sherpa-onnx-vits-zh-ll`。模型文件（`model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst`）固定到 `csukuangfj/sherpa-onnx-vits-zh-ll` 的修订版本，下载后校验 SHA-256，缓存在 `$DSH_HOME/cloud-voice/models/vits/`。TTS 的 `voice` 字段接受说话人编号（`0`–`4`）、英文名（`suyingxue`、`gunian`、`fushiyu`、`bingjiao`、`bazong`）或中文名（`素映雪`、`顾念`、`傅斯遇`、`冰娇`、`霸总`）；`speed` 限制在 0.5–2.0。合成返回 24 kHz 16-bit 单声道 WAV，和其他 TTS 音频一样流式发给浏览器。准备模型：`POST /cloud-voice/models/prepare`（`{ "engine": "vits" }`）。
+
+环境变量：`DSH_CLOUD_VOICE_MODELS` 可修改模型根目录；`DSH_CLOUD_VOICE_MODEL_MIRROR` 可设置逗号分隔的下载源（默认先探测 `huggingface.co`，再探测 `hf-mirror.com`）。子进程崩溃、请求超时或被取消时会被结束，并在下一次请求时重新拉起。
+
+### OpenAI 兼容的本地服务
+
+`openai` 协议同样适用于本机回环服务。预设 `local-whisper-server`（`http://127.0.0.1:8000/v1`，模型 `whisper-1`）与 `local-kokoro-server`（`http://127.0.0.1:8880/v1`，模型 `kokoro`，音色 `zf_xiaobei`）分别作为 whisper.cpp / faster-whisper / LocalAI 与 Kokoro-FastAPI / LocalAI 的起点。插件不会启动或管理这些服务；API Key 可以留空。
+
+## 暂未内置的原生协议
 
 以下厂商没有 OpenAI `/audio/transcriptions`、`/audio/speech` 端点，插件目前尚未实现它们的原生语音协议：
 

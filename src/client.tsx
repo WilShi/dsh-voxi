@@ -188,6 +188,10 @@ const CSS = `
 .dshcv-tag{display:inline-block;padding:1px 7px;border-radius:99px;font-size:11px;border:1px solid var(--dsw-alias-border-l2,#30363d);color:var(--dsw-alias-label-secondary,#8b949e)}
 .dshcv-adv{font-size:12px;color:var(--dsw-alias-label-secondary,#8b949e);margin-top:6px}
 .dshcv-adv summary{cursor:pointer}
+.dshcv-model-box{margin-top:8px;padding:10px;border:1px solid var(--dsw-alias-border-l2,#30363d);border-radius:8px;background:var(--dsw-alias-bg-layer-3,#21262d)}
+.dshcv-model-line{font-size:12px;color:var(--dsw-alias-label-secondary,#8b949e);margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap}
+.dshcv-progress{height:6px;border-radius:99px;background:var(--dsw-alias-border-l2,#30363d);overflow:hidden}
+.dshcv-progress-fill{height:100%;border-radius:99px;background:var(--dsw-alias-state-business-primary,#58a6ff);transition:width .2s linear}
 .dshcv-savebar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;position:sticky;bottom:0;padding:10px 0 2px;background:var(--dsw-alias-bg-layer-1,transparent)}
 `
 
@@ -600,6 +604,7 @@ export function VoiceSettingsView(): React.ReactElement {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testText, setTestText] = useState('你好，我是你的云语音助手。')
+  const [modelInfo, setModelInfo] = useState<{ models: any[]; voices: any[] }>({ models: [], voices: [] })
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -614,6 +619,20 @@ export function VoiceSettingsView(): React.ReactElement {
     }
   }, [])
   useEffect(() => { void load() }, [load])
+
+  const loadModels = useCallback(async (): Promise<void> => {
+    try {
+      const info = await fetchJson(`${BASE}/models`)
+      setModelInfo({ models: Array.isArray(info?.models) ? info.models : [], voices: Array.isArray(info?.voices) ? info.voices : [] })
+    } catch { /* host without local model support */ }
+  }, [])
+  useEffect(() => { void loadModels() }, [loadModels])
+  const modelsBusy = modelInfo.models.some((m: any) => m.phase === 'checking' || m.phase === 'downloading' || m.phase === 'verifying')
+  useEffect(() => {
+    if (!modelsBusy) return
+    const timer = setInterval(() => { void loadModels() }, 1000)
+    return () => clearInterval(timer)
+  }, [modelsBusy, loadModels])
 
   const providers: any[] = Array.isArray(draft?.providers) ? draft.providers : []
   const updateDraft = (fn: (prev: any) => any): void => setDraft((prev: any) => (prev ? fn(prev) : prev))
@@ -743,9 +762,85 @@ export function VoiceSettingsView(): React.ReactElement {
     }
   }
 
+  const prepareModel = async (engine: string): Promise<void> => {
+    try {
+      const res = await postJson('/models/prepare', { engine })
+      if (res?.model) setModelInfo((prev) => ({ ...prev, models: prev.models.map((m: any) => (m.engine === engine ? res.model : m)) }))
+      setStatus({ kind: 'info', text: T(`开始下载本地模型（${engine === 'sensevoice' ? 'SenseVoice 识别' : 'VITS 朗读'}）…`, `Downloading local model (${engine})…`, lang) })
+      void loadModels()
+    } catch (e) {
+      setStatus({ kind: 'err', text: errorMessage(e) })
+    }
+  }
+
   const renderEndpoint = (p: any, kind: 'stt' | 'tts'): React.ReactNode => {
     const ep = p[kind]
     if (!ep) return null
+    const localEngine = p.protocol === 'local-sensevoice' ? 'sensevoice' : p.protocol === 'local-vits' ? 'vits' : null
+    if (localEngine) {
+      const model = modelInfo.models.find((m: any) => m.engine === localEngine)
+      const installed = Boolean(model?.installed)
+      const phase = String(model?.phase || 'idle')
+      const totalBytes = Number(model?.totalBytes || 0)
+      const pct = totalBytes > 0 ? Math.min(100, Math.round((Number(model?.completedBytes || 0) / totalBytes) * 100)) : 0
+      const busy = phase === 'checking' || phase === 'downloading' || phase === 'verifying'
+      const totalMB = Math.round(totalBytes / 1024 / 1024)
+      return (
+        <div key={kind} style={{ marginTop: 12 }}>
+          <div className="dshcv-section-title" style={{ marginTop: 4 }}>
+            {kind === 'stt' ? T('内置本地语音识别（SenseVoice）', 'Built-in local STT (SenseVoice)', lang) : T('内置本地语音合成（VITS）', 'Built-in local TTS (VITS)', lang)}
+            {' '}<span className="dshcv-tag">{installed ? T('模型已就绪', 'Model ready', lang) : T('需要下载模型', 'Model download needed', lang)}</span>
+          </div>
+          <div className="dshcv-hint">{model?.description || T('本地模型首次使用前需要下载。', 'The local model must be downloaded before first use.', lang)}</div>
+          <div className="dshcv-row">
+            <div className="dshcv-field">
+              <label>{T('模型', 'Model', lang)}</label>
+              <input className="dshcv-input" value={ep.model || ''} disabled />
+            </div>
+            {kind === 'stt' ? (
+              <div className="dshcv-field">
+                <label>{T('识别语言', 'Language', lang)}</label>
+                <input className="dshcv-input" value="auto (zh / en / ja / ko / yue)" disabled />
+              </div>
+            ) : (
+              <>
+                <div className="dshcv-field">
+                  <label>{T('说话人', 'Speaker', lang)}</label>
+                  <select className="dshcv-select" value={ep.voice || 'suyingxue'} onChange={(e) => updateEndpoint(p.id, kind, 'voice', e.target.value)}>
+                    {(modelInfo.voices.length ? modelInfo.voices : [{ id: 'suyingxue', label: '素映雪' }]).map((v: any) => <option key={v.id} value={v.id}>{v.label} ({v.id})</option>)}
+                  </select>
+                </div>
+                <div className="dshcv-field" style={{ flex: '0 1 110px' }}>
+                  <label>{T('语速', 'Speed', lang)}</label>
+                  <input className="dshcv-input" type="number" step="0.05" min="0.5" max="2" value={ep.speed ?? 1} onChange={(e) => updateEndpoint(p.id, kind, 'speed', Number(e.target.value) || 1)} />
+                </div>
+              </>
+            )}
+          </div>
+          <div className="dshcv-model-box">
+            {busy ? (
+              <>
+                <div className="dshcv-model-line">
+                  {T(`正在准备模型（${phase === 'downloading' ? '下载' : phase === 'verifying' ? '校验' : '检查'}）`, `Preparing model (${phase})`, lang)} {model?.file ? `· ${model.file}` : ''} <span>{pct}%</span>
+                </div>
+                <div className="dshcv-progress"><div className="dshcv-progress-fill" style={{ width: `${pct}%` }} /></div>
+              </>
+            ) : installed ? (
+              <div className="dshcv-model-line">✓ {T(`模型已就绪（约 ${totalMB} MB），离线可用`, `Model ready (~${totalMB} MB), available offline`, lang)}</div>
+            ) : (
+              <>
+                <div className="dshcv-model-line">{T(`尚未下载本地模型（约 ${totalMB} MB）。点击后由宿主下载并校验。`, `Local model not downloaded (~${totalMB} MB). The host downloads and verifies it.`, lang)}</div>
+                {model?.error && <div className="dshcv-model-line dshcv-err">{model.error}</div>}
+                <button type="button" className="dshcv-btn dshcv-btn-primary" onClick={() => { void prepareModel(localEngine) }}>{T('下载并准备本地模型', 'Download and prepare local model', lang)}</button>
+              </>
+            )}
+          </div>
+          {installed && !busy && (
+            <button type="button" className="dshcv-btn" style={{ marginTop: 8 }} disabled={saving} onClick={() => { void prepareModel(localEngine) }}>{T('重新校验模型', 'Verify model again', lang)}</button>
+          )}
+        </div>
+      )
+    }
     const keyName = `${p.id}:${kind}`
     const cleared = clearKeys.has(keyName)
     const hasKey = Boolean(ep.hasKey)
@@ -842,15 +937,27 @@ export function VoiceSettingsView(): React.ReactElement {
     <div className="dshcv-settings">
       <style>{CSS}</style>
       <div className="dshcv-hint">
-        {T('云语音：用你自己的云端 STT/TTS 服务商进行免手语音对话；在会话输入框右侧点击麦克风开始。API Key 只保存在 DSH 宿主机，不会回传浏览器。', 'Cloud Voice: hands-free voice chat using your own cloud STT/TTS providers. Click the microphone to the right of the composer to start. API keys stay on the DSH host and are never returned to the browser.', lang)}
+        {T('云语音：支持云端与本地 STT/TTS 模型进行免手语音对话；在会话输入框右侧点击麦克风开始。API Key 只保存在 DSH 宿主机，不会回传浏览器；本地模型与音频不会离开本机。', 'Cloud Voice: hands-free voice chat with cloud or local STT/TTS models. Click the microphone to the right of the composer to start. API keys stay on the DSH host and are never returned to the browser; local models and audio stay on this machine.', lang)}
       </div>
       {!draft && <div className="dshcv-hint">{T('正在加载设置…', 'Loading settings…', lang)}</div>}
       {draft && (
         <>
-          <div className="dshcv-section-title">{T('服务商', 'Providers', lang)}</div>
-          <div className="dshcv-hint">{T('选择一个预设快速添加，或添加自定义的 OpenAI 兼容服务商。STT 使用 /audio/transcriptions，TTS 使用 /audio/speech。', 'Add a preset, or a custom OpenAI-compatible provider. STT uses /audio/transcriptions and TTS uses /audio/speech.', lang)}</div>
+          <div className="dshcv-section-title">{T('本地模型', 'Local models', lang)}</div>
+          <div className="dshcv-hint">{T('内置 SenseVoice（识别）与 VITS（中文朗读）由插件下载并在本机离线运行；也可连接你本机的 Whisper / Kokoro 服务。', 'Built-in SenseVoice (STT) and VITS (Chinese TTS) are downloaded by the plugin and run offline on this machine; local Whisper/Kokoro servers can also be connected.', lang)}</div>
           <div className="dshcv-row">
-            {presets.map((pr) => {
+            {presets.filter((pr) => pr.id.startsWith('local-')).map((pr) => {
+              const exists = providers.some((p: any) => p.id === pr.id)
+              return (
+                <button key={pr.id} type="button" className="dshcv-btn" disabled={exists} title={pr.description || ''} onClick={() => addProvider(pr)}>
+                  {exists ? `✓ ${pr.name}` : `+ ${pr.name}`}
+                </button>
+              )
+            })}
+          </div>
+          <div className="dshcv-section-title" style={{ marginTop: 10 }}>{T('云服务商', 'Cloud providers', lang)}</div>
+          <div className="dshcv-hint">{T('选择一个云端预设，或添加自定义的 OpenAI 兼容服务商。STT 使用 /audio/transcriptions，TTS 使用 /audio/speech。', 'Add a cloud preset, or a custom OpenAI-compatible provider. STT uses /audio/transcriptions and TTS uses /audio/speech.', lang)}</div>
+          <div className="dshcv-row">
+            {presets.filter((pr) => !pr.id.startsWith('local-')).map((pr) => {
               const exists = providers.some((p: any) => p.id === pr.id)
               return (
                 <button key={pr.id} type="button" className="dshcv-btn" disabled={exists} title={pr.description || ''} onClick={() => addProvider(pr)}>
@@ -878,7 +985,7 @@ export function VoiceSettingsView(): React.ReactElement {
                 </div>
                 <div className="dshcv-field" style={{ flex: '0 1 180px' }}>
                   <label>{T('协议', 'Protocol', lang)}</label>
-                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
+                  <input className="dshcv-input" value={({ openai: 'OpenAI 兼容', 'xiaomi-chat-audio': '小米 MiMo 音频', elevenlabs: 'ElevenLabs', minimax: 'MiniMax', 'local-sensevoice': '内置本地识别', 'local-vits': '内置本地合成' } as Record<string, string>)[p.protocol] || p.protocol} disabled />
                 </div>
               </div>
               {renderEndpoint(p, 'stt')}

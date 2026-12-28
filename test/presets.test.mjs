@@ -19,12 +19,15 @@ test('every built-in preset validates and selects defaults', () => {
     assert.equal(p.protocol, preset.protocol)
     if (preset.stt) assert.equal(resolveProvider(settings, 'stt')?.id, preset.id)
     if (preset.tts) assert.equal(resolveProvider(settings, 'tts')?.id, preset.id)
+    if (preset.protocol.startsWith('local-')) {
+      assert.equal((preset.stt || preset.tts).baseUrl, '')
+    }
   }
 })
 
 test('presets cover expected cloud providers', () => {
   const ids = PRESETS.map((p) => p.id)
-  for (const id of ['openai', 'siliconflow', 'groq', 'openrouter', 'fish-audio', 'xiaomi-mimo', 'minimax', 'elevenlabs']) assert.ok(ids.includes(id), id)
+  for (const id of ['openai', 'siliconflow', 'groq', 'openrouter', 'fish-audio', 'xiaomi-mimo', 'minimax', 'elevenlabs', 'local-sensevoice', 'local-vits', 'local-whisper-server', 'local-kokoro-server']) assert.ok(ids.includes(id), id)
 })
 
 test('unknown protocol and oversized extraBody are rejected', () => {

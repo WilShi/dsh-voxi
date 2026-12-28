@@ -1,0 +1,467 @@
+// Local speech engines: model download/verification and forked sherpa-onnx worker clients.
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { mkdir, open } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { fork, type ChildProcess } from 'node:child_process'
+import { ProviderRequestError } from './providers.ts'
+
+export type LocalEngineId = 'sensevoice' | 'vits'
+export type LocalModelPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'error'
+
+export interface LocalModelFileSpec { name: string; size: number; sha256?: string }
+export interface LocalModelSpec {
+  id: LocalEngineId
+  label: string
+  description: string
+  repo: string
+  revision: string
+  files: LocalModelFileSpec[]
+  bytes: number
+}
+
+export const VITS_VOICES: ReadonlyArray<{ id: string; label: string; sid: number }> = [
+  { id: 'suyingxue', label: '素映雪', sid: 0 },
+  { id: 'gunian', label: '顾念', sid: 1 },
+  { id: 'fushiyu', label: '傅斯遇', sid: 2 },
+  { id: 'bingjiao', label: '冰娇', sid: 3 },
+  { id: 'bazong', label: '霸总', sid: 4 },
+]
+
+const VITS_FILES: LocalModelFileSpec[] = [
+  { name: 'model.onnx', size: 121100803, sha256: '6c349bdd73dc928234dd7bc86929748bba32cd5264d32d915bf7b7aa0595965b' },
+  { name: 'lexicon.txt', size: 376868, sha256: 'b3a82f16b286c424953dea3686039e7ab465fa8e15d87ef8abd0ec69175beb21' },
+  { name: 'tokens.txt', size: 331, sha256: '34b035b9aeb070df6188b022f29c00e0e142c7ade9f25611ced65db5e9cc8402' },
+  { name: 'G_multisperaker_latest.json', size: 2352, sha256: 'f31e4bf23827c3528fdf090fd7b6fb8e63333709b80670d40fa864f1fa9fadf3' },
+  { name: 'date.fst', size: 59154, sha256: 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718' },
+  { name: 'phone.fst', size: 88630, sha256: '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7' },
+  { name: 'number.fst', size: 64482, sha256: '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd' },
+]
+
+const SENSEVOICE_FILES: LocalModelFileSpec[] = [
+  { name: 'model.int8.onnx', size: 239233841, sha256: 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51' },
+  { name: 'tokens.txt', size: 315894, sha256: 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc' },
+]
+
+function sumBytes(files: LocalModelFileSpec[]): number { return files.reduce((n, f) => n + f.size, 0) }
+
+export const LOCAL_MODEL_SPECS: Record<LocalEngineId, LocalModelSpec> = {
+  sensevoice: {
+    id: 'sensevoice', label: 'SenseVoiceSmall 本地识别',
+    description: '阿里达摩院 SenseVoiceSmall（int8 ONNX）离线语音识别，支持中文、英文、日语、韩语、粤语。',
+    repo: 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
+    revision: '2365baeacb507f821a0c8120fcee3d484dba7a07',
+    files: SENSEVOICE_FILES, bytes: sumBytes(SENSEVOICE_FILES),
+  },
+  vits: {
+    id: 'vits', label: 'VITS 中文朗读',
+    description: 'sherpa-onnx VITS 中文语音合成模型（vits-zh-ll，5 个说话人），离线可用。',
+    repo: 'csukuangfj/sherpa-onnx-vits-zh-ll',
+    revision: '7ddf37bcacf05ed56afee360d96835be633a5265',
+    files: VITS_FILES, bytes: sumBytes(VITS_FILES),
+  },
+}
+
+export function localModelsRoot(): string {
+  if (process.env.DSH_CLOUD_VOICE_MODELS) return process.env.DSH_CLOUD_VOICE_MODELS
+  const home = process.env.DSH_HOME || join(homedir(), '.dsh')
+  return join(home, 'cloud-voice', 'models')
+}
+
+export function vitsSpeakerSid(voice?: string): number {
+  const raw = String(voice ?? '').trim().toLowerCase()
+  if (/^\d+$/.test(raw)) {
+    const n = Number(raw)
+    return VITS_VOICES.some((v) => v.sid === n) ? n : 0
+  }
+  const hit = VITS_VOICES.find((v) => v.id === raw || v.label === String(voice ?? '').trim())
+  return hit ? hit.sid : 0
+}
+
+async function sha256File(path: string): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(path)
+    stream.on('data', (chunk) => hash.update(chunk))
+    stream.on('error', reject)
+    stream.on('end', () => resolve(hash.digest('hex')))
+  })
+}
+
+function abortError(): Error {
+  const e = new Error('请求已取消')
+  e.name = 'AbortError'
+  return e
+}
+
+export interface LocalModelStatus {
+  engine: LocalEngineId
+  label: string
+  description: string
+  installed: boolean
+  phase: LocalModelPhase
+  file?: string
+  completedBytes: number
+  totalBytes: number
+  error?: string
+}
+
+export interface LocalSpeechOptions {
+  modelRoot?: string
+  workerPath?: string
+  mirrors?: string[]
+  broadcast?: (event: string, payload: unknown) => void
+  fetchImpl?: typeof fetch
+}
+
+interface WorkerPending {
+  resolve: (value: any) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+class EngineWorker {
+  private child: ChildProcess | null = null
+  private ready: Promise<void> | null = null
+  private seq = 0
+  private pending = new Map<number, WorkerPending>()
+  private readonly engine: LocalEngineId
+  private readonly workerScript: string
+  private readonly paths: Record<string, string>
+
+  constructor(engine: LocalEngineId, workerScript: string, paths: Record<string, string>) {
+    this.engine = engine
+    this.workerScript = workerScript
+    this.paths = paths
+  }
+
+  private failAll(error: Error): void {
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error) }
+    this.pending.clear()
+  }
+
+  private ensure(): Promise<void> {
+    if (this.ready) return this.ready
+    this.ready = new Promise<void>((resolve, reject) => {
+      let child: ChildProcess
+      try {
+        child = fork(this.workerScript, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+      } catch (e) {
+        this.ready = null
+        reject(e as Error)
+        return
+      }
+      this.child = child
+      const initId = ++this.seq
+      const timer = setTimeout(() => {
+        this.failAll(new Error('本地语音引擎加载超时'))
+        try { child.kill() } catch { /* ignore */ }
+      }, 120000)
+      this.pending.set(initId, {
+        resolve: () => { clearTimeout(timer); resolve() },
+        reject: (e) => { clearTimeout(timer); reject(e) },
+        timer,
+      })
+      child.on('message', (msg: any) => this.onMessage(msg))
+      child.on('error', (e) => {
+        if (this.child === child) { this.child = null; this.ready = null }
+        this.failAll(e instanceof Error ? e : new Error(String(e)))
+      })
+      child.on('exit', () => {
+        if (this.child === child) { this.child = null; this.ready = null }
+        this.failAll(new Error('本地语音引擎进程已退出'))
+      })
+      try { child.send({ id: initId, type: 'init', engine: this.engine, paths: this.paths }) } catch (e) { this.failAll(e as Error) }
+    })
+    return this.ready
+  }
+
+  private onMessage(msg: any): void {
+    if (!msg || typeof msg.id !== 'number') return
+    const pending = this.pending.get(msg.id)
+    if (!pending) return
+    this.pending.delete(msg.id)
+    clearTimeout(pending.timer)
+    if (msg.ok) pending.resolve(msg)
+    else pending.reject(new Error(String(msg.error || '本地语音引擎出错')))
+  }
+
+  async request(payload: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<any> {
+    try { await this.ensure() } catch (e) {
+      this.kill()
+      throw e
+    }
+    if (signal?.aborted) throw abortError()
+    const child = this.child
+    if (!child) throw new Error('本地语音引擎未启动')
+    const id = ++this.seq
+    return await new Promise<any>((resolve, reject) => {
+      const cleanup = (): void => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort) }
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        cleanup()
+        try { child.kill() } catch { /* ignore */ }
+        reject(new Error('本地语音引擎处理超时'))
+      }, timeoutMs)
+      const onAbort = (): void => {
+        if (!this.pending.delete(id)) return
+        cleanup()
+        try { child.kill() } catch { /* ignore */ }
+        reject(abortError())
+      }
+      this.pending.set(id, {
+        resolve: (value) => { cleanup(); resolve(value) },
+        reject: (error) => { cleanup(); reject(error) },
+        timer,
+      })
+      signal?.addEventListener('abort', onAbort, { once: true })
+      try { child.send({ ...payload, id }) } catch (e) {
+        this.pending.delete(id)
+        cleanup()
+        reject(e as Error)
+      }
+    })
+  }
+
+  kill(): void {
+    const child = this.child
+    this.child = null
+    this.ready = null
+    this.failAll(new Error('本地语音引擎已关闭'))
+    try { child?.kill() } catch { /* ignore */ }
+  }
+}
+
+export class LocalSpeech {
+  readonly root: string
+  private readonly workerScript: string
+  private readonly broadcast?: (event: string, payload: unknown) => void
+  private readonly fetchImpl: typeof fetch
+  private readonly configuredMirrors?: string[]
+  private readonly jobs = new Map<LocalEngineId, { controller: AbortController; promise: Promise<void> }>()
+  private readonly workers = new Map<LocalEngineId, EngineWorker>()
+  private readonly statuses: Record<LocalEngineId, LocalModelStatus>
+  private readonly lastEmit = new Map<LocalEngineId, number>()
+
+  constructor(opts: LocalSpeechOptions = {}) {
+    this.root = opts.modelRoot || localModelsRoot()
+    this.workerScript = opts.workerPath || join(dirname(fileURLToPath(import.meta.url)), 'local-worker.cjs')
+    this.broadcast = opts.broadcast
+    this.fetchImpl = opts.fetchImpl || fetch
+    this.configuredMirrors = opts.mirrors
+    const make = (spec: LocalModelSpec): LocalModelStatus => ({
+      engine: spec.id, label: spec.label, description: spec.description, installed: false,
+      phase: 'idle', completedBytes: 0, totalBytes: spec.bytes,
+    })
+    this.statuses = { sensevoice: make(LOCAL_MODEL_SPECS.sensevoice), vits: make(LOCAL_MODEL_SPECS.vits) }
+    for (const id of Object.keys(this.statuses) as LocalEngineId[]) {
+      if (this.isInstalled(id)) Object.assign(this.statuses[id], { installed: true, phase: 'ready', completedBytes: this.statuses[id].totalBytes })
+    }
+  }
+
+  isInstalled(id: LocalEngineId): boolean {
+    const dir = join(this.root, id)
+    try {
+      return LOCAL_MODEL_SPECS[id].files.every((f) => {
+        const p = join(dir, f.name)
+        return existsSync(p) && statSync(p).size === f.size
+      })
+    } catch { return false }
+  }
+
+  modelStatus(id: LocalEngineId): LocalModelStatus {
+    const current = this.statuses[id]
+    if (!this.jobs.has(id)) {
+      const installed = this.isInstalled(id)
+      if (installed) return { ...current, installed: true, phase: 'ready', error: undefined, file: undefined, completedBytes: current.totalBytes }
+      if (current.phase === 'ready') return { ...current, installed: false, phase: 'idle', completedBytes: 0, file: undefined }
+    }
+    return { ...current }
+  }
+
+  modelStatuses(): LocalModelStatus[] {
+    return (Object.keys(LOCAL_MODEL_SPECS) as LocalEngineId[]).map((id) => this.modelStatus(id))
+  }
+
+  private emitModel(id: LocalEngineId): void {
+    this.lastEmit.set(id, Date.now())
+    try { this.broadcast?.('model', this.modelStatus(id)) } catch { /* ignore */ }
+  }
+
+  private updateStatus(id: LocalEngineId, patch: Partial<LocalModelStatus>, emit = true): void {
+    this.statuses[id] = { ...this.statuses[id], ...patch }
+    if (emit) this.emitModel(id)
+  }
+
+  private updateProgress(id: LocalEngineId, patch: Partial<LocalModelStatus>): void {
+    this.statuses[id] = { ...this.statuses[id], ...patch }
+    const now = Date.now()
+    if (now - (this.lastEmit.get(id) ?? 0) >= 200) this.emitModel(id)
+  }
+
+  private mirrorList(): string[] | null {
+    if (this.configuredMirrors && this.configuredMirrors.length > 0) return this.configuredMirrors.map((m) => m.replace(/\/+$/, ''))
+    const env = process.env.DSH_CLOUD_VOICE_MODEL_MIRROR
+    if (env && env.trim()) return env.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
+    return null
+  }
+
+  private async pickMirrors(spec: LocalModelSpec, signal: AbortSignal): Promise<string[]> {
+    const configured = this.mirrorList()
+    if (configured) return configured
+    const bases = ['https://huggingface.co', 'https://hf-mirror.com']
+    const probe = async (base: string): Promise<string | null> => {
+      try {
+        const res = await this.fetchImpl(`${base}/${spec.repo}/resolve/${spec.revision}/${spec.files[0].name}`, {
+          method: 'HEAD', redirect: 'follow',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        })
+        return res.ok ? base : null
+      } catch { return null }
+    }
+    const ok = (await Promise.all(bases.map(probe))).filter((b): b is string => Boolean(b))
+    return ok.length > 0 ? ok : bases
+  }
+
+  private async downloadFile(spec: LocalModelSpec, file: LocalModelFileSpec, dest: string, mirrors: string[], signal: AbortSignal, onProgress: (written: number) => void): Promise<void> {
+    const part = `${dest}.part`
+    let lastError: unknown = null
+    for (const mirror of mirrors) {
+      try {
+        if (signal.aborted) throw abortError()
+        const url = `${mirror}/${spec.repo}/resolve/${spec.revision}/${file.name}`
+        const res = await this.fetchImpl(url, {
+          redirect: 'follow',
+          headers: { 'user-agent': 'dsh-cloud-voice' },
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15 * 60 * 1000)]),
+        })
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+        await mkdir(dirname(part), { recursive: true })
+        const fh = await open(part, 'w')
+        let written = 0
+        let last = 0
+        try {
+          for await (const chunk of res.body as any) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
+            await fh.write(buf)
+            written += buf.length
+            if (file.size && written > file.size) throw new Error('下载内容超过预期大小')
+            const now = Date.now()
+            if (now - last > 180) { last = now; onProgress(written) }
+          }
+        } finally { await fh.close() }
+        if (file.size && written !== file.size) throw new Error(`文件大小不符（${written}/${file.size}）`)
+        renameSync(part, dest)
+        return
+      } catch (e) {
+        lastError = e
+        try { if (existsSync(part)) unlinkSync(part) } catch { /* ignore */ }
+        if (signal.aborted) throw abortError()
+      }
+    }
+    throw new Error(`下载 ${file.name} 失败：${lastError instanceof Error ? lastError.message : String(lastError)}`)
+  }
+
+  /** Download and verify the model files for one local engine. Idempotent; safe to call repeatedly. */
+  prepare(id: LocalEngineId): Promise<void> {
+    const existing = this.jobs.get(id)
+    if (existing) return existing.promise
+    const spec = LOCAL_MODEL_SPECS[id]
+    const dir = join(this.root, id)
+    const controller = new AbortController()
+    this.updateStatus(id, { installed: false, phase: 'checking', file: undefined, completedBytes: 0, error: undefined })
+    const run = async (): Promise<void> => {
+      try {
+        await mkdir(dir, { recursive: true })
+        const mirrors = await this.pickMirrors(spec, controller.signal)
+        let done = 0
+        for (const file of spec.files) {
+          if (controller.signal.aborted) throw abortError()
+          const dest = join(dir, file.name)
+          let ok = false
+          if (existsSync(dest) && statSync(dest).size === file.size) {
+            if (!file.sha256 || (await sha256File(dest)) === file.sha256) ok = true
+          }
+          if (!ok) {
+            this.updateStatus(id, { phase: 'downloading', file: file.name, completedBytes: done })
+            await this.downloadFile(spec, file, dest, mirrors, controller.signal, (written) => {
+              this.updateProgress(id, { phase: 'downloading', file: file.name, completedBytes: done + written })
+            })
+            if (file.sha256) {
+              this.updateStatus(id, { phase: 'verifying', file: file.name })
+              const hash = await sha256File(dest)
+              if (hash !== file.sha256) {
+                try { unlinkSync(dest) } catch { /* ignore */ }
+                throw new Error(`${file.name} 校验失败`)
+              }
+            }
+          }
+          done += file.size
+          this.updateStatus(id, { phase: 'downloading', file: undefined, completedBytes: done })
+        }
+        if (!this.isInstalled(id)) throw new Error('模型文件不完整')
+        this.updateStatus(id, { installed: true, phase: 'ready', file: undefined, completedBytes: spec.bytes, error: undefined })
+      } catch (e) {
+        const aborted = controller.signal.aborted
+        this.updateStatus(id, {
+          phase: aborted ? 'idle' : 'error', installed: false, file: undefined,
+          error: aborted ? undefined : (e instanceof Error ? e.message : String(e)).slice(0, 300),
+        })
+      } finally {
+        this.jobs.delete(id)
+        this.emitModel(id)
+      }
+    }
+    const promise = run()
+    this.jobs.set(id, { controller, promise })
+    return promise
+  }
+
+  private assertReady(id: LocalEngineId): void {
+    if (this.isInstalled(id)) return
+    const spec = LOCAL_MODEL_SPECS[id]
+    throw new ProviderRequestError(`本地模型「${spec.label}」尚未准备：请在 设置 → 云语音 中添加本地服务商并点击“下载并准备本地模型”`, 400, 'model_not_prepared')
+  }
+
+  private workerFor(id: LocalEngineId): EngineWorker {
+    const existing = this.workers.get(id)
+    if (existing) return existing
+    const dir = join(this.root, id)
+    const paths: Record<string, string> = id === 'sensevoice'
+      ? { model: join(dir, 'model.int8.onnx'), tokens: join(dir, 'tokens.txt') }
+      : {
+          model: join(dir, 'model.onnx'), lexicon: join(dir, 'lexicon.txt'), tokens: join(dir, 'tokens.txt'),
+          date: join(dir, 'date.fst'), phone: join(dir, 'phone.fst'), number: join(dir, 'number.fst'),
+        }
+    const worker = new EngineWorker(id, this.workerScript, paths)
+    this.workers.set(id, worker)
+    return worker
+  }
+
+  /** Transcribe one 16 kHz mono PCM WAV utterance with local SenseVoice. */
+  async transcribe(audio: Buffer, opts: { signal?: AbortSignal } = {}): Promise<string> {
+    this.assertReady('sensevoice')
+    const result = await this.workerFor('sensevoice').request({ type: 'transcribe', audio }, 180000, opts.signal)
+    return String(result?.text || '').trim()
+  }
+
+  /** Synthesize one sentence with local VITS and return a WAV file. */
+  async synthesize(text: string, opts: { voice?: string; speed?: number; signal?: AbortSignal } = {}): Promise<{ audio: Buffer; mime: string }> {
+    this.assertReady('vits')
+    const sid = vitsSpeakerSid(opts.voice)
+    const speed = Math.min(2, Math.max(0.5, Number(opts.speed ?? 1) || 1))
+    const result = await this.workerFor('vits').request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
+    const audio = Buffer.from(result?.wav as Uint8Array)
+    if (!audio.length) throw new ProviderRequestError('本地语音合成返回了空音频', undefined, 'empty_result')
+    return { audio, mime: 'audio/wav' }
+  }
+
+  dispose(): void {
+    for (const job of this.jobs.values()) { try { job.controller.abort() } catch { /* ignore */ } }
+    this.jobs.clear()
+    for (const worker of this.workers.values()) worker.kill()
+    this.workers.clear()
+  }
+}

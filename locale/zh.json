@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "云语音",
-    "description": "给 DeepSeek Harness 加上免手语音对话：可自定义云端语音识别（STT）与语音合成（TTS）服务商，自动发送指令、逐句朗读回复，并可开口打断。",
+    "description": "给 DeepSeek Harness 加上免手语音对话，支持云端与本地 STT/TTS：可自定义云端 STT/TTS 服务商，也内置离线 SenseVoice 识别与 VITS 中文朗读，支持自动发送、逐句朗读与开口打断。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

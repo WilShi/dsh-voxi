@@ -76,6 +76,23 @@ Text is read from `choices[0].message.content`. **TTS** uses `/chat/completions`
 **TTS** `POST {baseUrl}/v1/t2a_v2`, JSON with `model`, `text`, `stream: false`, `output_format: "hex"`, `voice_setting` (voice id, speed) and `audio_setting` (format). The adapter decodes `data.audio` from hex into bytes. Use `extraBody` for `language_boost` or other MiniMax options.
 
 ## Not built in yet (native protocols)
+## Local protocols
+
+### `local-sensevoice` — built-in offline STT
+
+Runs SenseVoiceSmall int8 ONNX in a forked worker through `sherpa-onnx-node` (CPU, no Python). The host downloads and SHA-256 verifies the pinned model files (`model.int8.onnx`, `tokens.txt`) from `csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` into `$DSH_HOME/cloud-voice/models/sensevoice/`. Supported languages are auto-detected (Chinese, English, Japanese, Korean, Cantonese); the per-provider `language` field is not sent to the model. `POST /cloud-voice/stt` passes the recorded 16 kHz mono WAV to the worker and receives `{ text }`. Model preparations are triggered by `POST /cloud-voice/models/prepare` with `{ "engine": "sensevoice" }`; progress is published on the SSE `model` event and readable via `GET /cloud-voice/models`.
+
+### `local-vits` — built-in offline Chinese TTS
+
+Runs VITS `sherpa-onnx-vits-zh-ll` in the same kind of forked worker. Files (`model.onnx`, `lexicon.txt`, `tokens.txt`, `G_multisperaker_latest.json`, `date.fst`, `phone.fst`, `number.fst`) are pinned to `csukuangfj/sherpa-onnx-vits-zh-ll`, SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/vits/`. The TTS `voice` field accepts a speaker id (`0`–`4`), a name (`suyingxue`, `gunian`, `fushiyu`, `bingjiao`, `bazong`) or the Chinese label (`素映雪`, `顾念`, `傅斯遇`, `冰娇`, `霸总`); `speed` is clamped to 0.5–2.0. Synthesis returns a 24 kHz 16-bit mono WAV that is streamed to the browser like any other TTS audio. Preparation: `POST /cloud-voice/models/prepare` with `{ "engine": "vits" }`.
+
+Environment overrides: `DSH_CLOUD_VOICE_MODELS` changes the model root; `DSH_CLOUD_VOICE_MODEL_MIRROR` sets a comma-separated list of download origins (default probes `huggingface.co` then `hf-mirror.com`). If a worker crashes or a request times out/is cancelled, the worker is killed and respawned on the next request.
+
+### OpenAI-compatible local servers
+
+The `openai` protocol works against loopback servers too. The presets `local-whisper-server` (`http://127.0.0.1:8000/v1`, model `whisper-1`) and `local-kokoro-server` (`http://127.0.0.1:8880/v1`, model `kokoro`, voice `zf_xiaobei`) are starting points for whisper.cpp / faster-whisper / LocalAI and Kokoro-FastAPI / LocalAI. The plugin does not start or manage these servers, and an API key can be left empty.
+
+## Not built in yet (native protocols)
 
 These vendors do not expose OpenAI `/audio/transcriptions` and `/audio/speech` endpoints. The plugin does not currently implement their native audio protocols:
 

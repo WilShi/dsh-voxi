@@ -1,14 +1,14 @@
 # dsh-cloud-voice
 
-Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your agent hands-free: click the microphone once, speak naturally, let your words send automatically, hear replies sentence by sentence, and interrupt by speaking while the assistant is thinking, working or reading.
+Bring your own cloud speech providers **or run local models** with DeepSeek Harness (DSH) and talk to your agent hands-free: click the microphone once, speak naturally, let your words send automatically, hear replies sentence by sentence, and interrupt by speaking while the assistant is thinking, working or reading.
 
 [中文](README.zh.md) · [Changelog](CHANGELOG.md) · [MIT License](LICENSE)
 
-> Original standalone community plugin: independent codebase, not a fork of any existing voice plugin, and not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes and API-level tests verified; live UI rendering was not screenshot-verified in the build environment).
+> Original standalone community plugin: independent codebase, not a fork of any existing voice plugin, and not affiliated with or endorsed by DeepSeek. Built for DSH `0.4.0-rc.1`; installed and loaded on macOS (Apple Silicon) with DSH 0.4.0-rc.1 (host routes, API-level tests and a real local VITS → SenseVoice round trip verified on macOS arm64; live UI rendering was not screenshot-verified in the build environment).
 
 ## Why this plugin
 
-- **Both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) are ordinary cloud API calls to the providers you configure. There is no bundled STT or TTS model and no vendor lock-in.
+- **Cloud or local, both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) can call the cloud providers you configure (OpenAI-compatible plus dedicated MiMo / MiniMax / ElevenLabs adapters), or run **built-in offline models** — SenseVoiceSmall for recognition and VITS Chinese for speech — with no Python and no server to manage. You can also point the plugin at local OpenAI-compatible Whisper / Kokoro servers.
 - **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
 - **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays stops playback immediately; once transcribed, the instruction is delivered according to your interrupt mode (`cancel` cancels the running task, `steer` injects into it, `queue` waits).
 - **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
@@ -19,7 +19,8 @@ Bring your own cloud speech providers to DeepSeek Harness (DSH) and talk to your
 - DeepSeek Harness `0.4.0-rc.1` or later in the `0.4.x` line (Web UI or Desktop on macOS; other platforms not yet verified).
 - Node.js 22+ on the DSH host.
 - A microphone and a Chromium-based browser context with Web Audio / `getUserMedia` / `EventSource` (the shipped DSH Desktop and Web UI qualify).
-- At least one **OpenAI-compatible** cloud provider for STT and/or TTS. You can also point the plugin at your own gateway that implements the same routes.
+- For cloud speech: at least one **OpenAI-compatible** (or built-in MiMo / MiniMax / ElevenLabs) provider for STT and/or TTS.
+- For built-in local speech: ~361 MB free disk for both models (SenseVoice ~239 MB + VITS ~122 MB), a CPU with a few free cores, and the platform binary that `sherpa-onnx-node` installs automatically (macOS arm64/x64, Linux x64/arm64, Windows x64/arm64). No Python or compiler is required. Only macOS arm64 has been tested end to end.
 
 ## Install
 
@@ -51,9 +52,9 @@ dsh plugin --profile desktop add "$(pwd)"
 
 ## Setup
 
-1. Open **Settings → 云语音 (Cloud voice)**.
-2. Add a provider preset (for example OpenAI, SiliconFlow or Groq) or a **Custom provider**.
-3. Fill in the endpoint, model, voice and API key. Leave the key blank when saving again to keep the stored key; tick **Clear saved API key** to remove it.
+1. Open **Settings → 云语音 (Cloud voice)**. Presets are grouped into **Local models** and **Cloud providers**.
+2. Add a preset. For built-in local speech choose **本地 SenseVoice（内置识别）** and/or **本地 VITS 中文朗读（内置合成）**; for cloud choose OpenAI / SiliconFlow / Groq / etc., or **Custom provider**. For local Whisper/Kokoro servers choose the matching local-server preset.
+3. For cloud providers fill in the endpoint, model, voice and API key. Leave the key blank when saving again to keep the stored key; tick **Clear saved API key** to remove it. For built-in local models click **Download and prepare local model** in the card and wait for the progress bar to finish (files are SHA-256 verified).
 4. Pick the default **STT** and **TTS** providers and click **Save settings**. Use **Preview saved TTS** to check the saved TTS configuration.
 5. Open any conversation. A microphone button appears to the right of the composer. Click it, allow microphone access, and talk. Click it again (or press `Esc`) to leave voice mode.
 
@@ -61,7 +62,22 @@ Provider changes apply to the next request. Conversation-behavior changes (VAD t
 
 ## Providers
 
-The built-in adapter speaks the OpenAI Audio API contract. Every provider is configured with a Base URL, optional path, model, optional voice, optional API key header/prefix, and an optional TTS response format (`mp3`, `wav`, `opus`, `aac`, `flac`). Built-in presets fill in the non-secret fields for you:
+### Local models
+
+Two models are built in and managed by the plugin (no Python, no external server):
+
+| Preset | Protocol | Engine | Download | Notes |
+|---|---|---|---|---|
+| 本地 SenseVoice（内置识别） | `local-sensevoice` | SenseVoiceSmall int8 ONNX via `sherpa-onnx-node` | ~239 MB, 2 files | Offline STT for Chinese / English / Japanese / Korean / Cantonese; language auto-detected |
+| 本地 VITS 中文朗读（内置合成） | `local-vits` | VITS `sherpa-onnx-vits-zh-ll` | ~122 MB, 7 files | Offline Chinese TTS; speakers `suyingxue` (素映雪), `gunian` (顾念), `fushiyu` (傅斯遇), `bingjiao` (冰娇), `bazong` (霸总); speed 0.5–2.0 |
+
+Models are downloaded on demand from the pinned Hugging Face revisions (with `hf-mirror.com` as fallback), SHA-256 verified, and cached under `$DSH_HOME/cloud-voice/models/` (`$DSH_CLOUD_VOICE_MODELS` overrides the root; `$DSH_CLOUD_VOICE_MODEL_MIRROR` overrides the download origin). Inference runs in a forked worker process so the DSH host stays responsive, and local audio/text never leaves the machine. Re-enter voice mode after preparing a model so the next request picks it up. Model weights are published by their upstream projects; check their licences before redistribution or commercial use.
+
+Local **servers** are supported too via the OpenAI-compatible adapter: **本地 Whisper 服务** (e.g. whisper.cpp / faster-whisper / LocalAI at `http://127.0.0.1:8000/v1`) and **本地 Kokoro 服务** (Kokoro-FastAPI / LocalAI at `http://127.0.0.1:8880/v1`). The plugin does not manage those servers; edit Base URL, model and voice to match yours.
+
+### Cloud presets
+
+The built-in cloud adapter speaks the OpenAI Audio API contract (with dedicated adapters for MiMo, MiniMax and ElevenLabs). Every provider is configured with a Base URL, optional path, model, optional voice, optional API key header/prefix, and an optional TTS response format (`mp3`, `wav`, `opus`, `aac`, `flac`). Built-in presets fill in the non-secret fields for you:
 
 | Preset | Protocol | STT | TTS |
 |---|---|---|---|
@@ -111,7 +127,8 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 
 ## Privacy and security
 
-- Microphone audio is captured in the browser and sent to the DSH host, which forwards it only to the configured STT provider. Reply text of the active voice session is sent only to the configured TTS provider.
+- Microphone audio is captured in the browser and sent to the DSH host, which forwards it only to the configured STT provider. Reply text of the active voice session is sent only to the configured TTS provider. When you choose the built-in local models, audio and text are processed on the host and are never sent to a cloud speech provider.
+- Local model files live under `$DSH_HOME/cloud-voice/models/`; model downloads happen only when you click **Download and prepare local model** (or call `POST /cloud-voice/models/prepare`).
 - API keys are stored in `$DSH_HOME/cloud-voice/settings.json` with `0600` permissions on the host. `GET /cloud-voice/config` and `/settings` return only `hasKey` flags, never keys.
 - Routes registered under `/cloud-voice` use the DSH WebServer's default authenticated route policy; POST routes also reject cross-origin `Origin` headers. The plugin adds no telemetry.
 - Audio is held in memory; the plugin does not write recordings or transcripts to disk. Live captions are optional and off by default.
@@ -119,6 +136,8 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 ## Known limitations
 
 - Cloud STT is endpoint-based (one request per utterance); only the optional live-caption mode issues repeated partial requests. First-audio latency depends on your provider.
+- Built-in local models run on CPU in a worker process: the first request after startup loads the model (a few seconds), and generation speed depends on your machine. Built-in VITS reads Chinese (plus some English words); SenseVoice auto-detects its supported languages. For lower latency or other languages use a cloud provider or a local OpenAI-compatible server.
+- Local model downloads (~361 MB for both) happen on demand and require network access to Hugging Face or hf-mirror.com. Offline installs can pre-populate `$DSH_HOME/cloud-voice/models/`.
 - Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
 - `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
 - Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.
@@ -133,9 +152,10 @@ npm install
 npm run typecheck
 npm test
 npm run build
+npm run test:local   # real local-model round trip; requires prepared models
 ```
 
-`lib/index.js` (host) and `lib/client.js` (browser module) are committed build artifacts and are what npm packages. Do not edit them by hand.
+`lib/index.js` (host), `lib/client.js` (browser module) and `lib/local-worker.cjs` (sherpa-onnx worker) are committed build artifacts and are what npm packages. Do not edit them by hand.
 
 ## License
 

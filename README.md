@@ -149,7 +149,7 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 - Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
 - `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
 - Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.
-- Alibaba Cloud Model Studio (DashScope Qwen-Audio) and Volcengine Doubao Speech use their own native audio protocols; dedicated adapters for them are not included yet. Use an OpenAI-compatible gateway or another preset for now (see [provider notes](docs/PROVIDERS.md)).
+- Alibaba Cloud Model Studio (DashScope Qwen-Audio) and Volcengine Speech use their own native audio protocols; dedicated adapters for them are not included yet. Use an OpenAI-compatible gateway or another preset for now (see [provider notes](docs/PROVIDERS.md)).
 - Only the active voice session is read aloud. Other sessions, subagents and internal title/compaction streams are untouched.
 - Visual rendering in the live DSH UI was checked against the 0.4 API sources but not with an interactive browser session in this environment; see the verification notes in the repository history. Other platforms (Windows/Linux) and older DSH versions are untested.
 

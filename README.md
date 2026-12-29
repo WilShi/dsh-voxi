@@ -12,6 +12,7 @@
 
 - **Cloud or local, both sides are yours.** Speech recognition (STT) and speech synthesis (TTS) can call the cloud providers you configure (OpenAI-compatible plus dedicated MiMo / MiniMax / ElevenLabs adapters), or run **built-in offline models** — lightweight Paraformer-small or high-accuracy SenseVoice for recognition, and lightweight MeloTTS (Chinese + English) or multi-voice VITS Chinese for speech — with no Python and no server to manage. **Local downloads are always optional**: you can also point the plugin at your own model directory or a self-hosted server.
 - **Hands-free turn taking.** Continuous listening with energy VAD, automatic send after a pause, and optional wake-word prefix.
+- **Noise-resistant listening.** Echo cancellation and noise suppression from the browser, a ~100 Hz rumble filter, ~0.5 s room-noise calibration, adaptive noise-floor thresholds with hysteresis, and a sustained-speech requirement keep clicks, fans, and short background sounds out of STT. **Input sensitivity** can be set to Low, Standard, or High.
 - **Spoken replies that can be interrupted.** The host taps only the active voice session's final-answer text stream, splits it into sentences, synthesizes each sentence with your TTS provider, and streams audio to the browser. Speaking while it plays stops playback immediately; once transcribed, the instruction is delivered according to your interrupt mode (`cancel` cancels the running task, `steer` injects into it, `queue` waits).
 - **Interrupt while the agent is busy.** With a running turn, a new spoken instruction can be delivered as `steer` (inject into the running turn), `cancel` (cancel the task, then send), or `queue` (wait for the turn to finish).
 - **Keys stay on the host.** API keys are stored only in `~/.dsh/voxi/settings.json` (owner-only permissions), never returned to the browser. All HTTP/SSE routes use DSH's authenticated WebServer routes (default `required` policy).
@@ -19,7 +20,7 @@
 ## Requirements
 
 - DeepSeek Harness `0.4.0-rc.1` or later in the `0.4.x` line (Web UI or Desktop on macOS; other platforms not yet verified).
-- Node.js 22+ on the DSH host.
+- Node.js 22+ on the DSH host. For built-in local **TTS** in DSH Desktop (Electron), the worker must run on a plain system Node.js 22+ executable (`node` on PATH, or set `DSH_VOXI_NODE` to its absolute path); the Electron runtime bundled with DSH Desktop 0.4.0-rc.1 currently rejects the native sherpa-onnx TTS output (`External buffers are not allowed`). Local STT does not need this.
 - A microphone and a Chromium-based browser context with Web Audio / `getUserMedia` / `EventSource` (the shipped DSH Desktop and Web UI qualify).
 - For cloud speech: at least one **OpenAI-compatible** (or built-in MiMo / MiniMax / ElevenLabs) provider for STT and/or TTS.
 - For built-in local speech: **nothing is downloaded automatically**. Optional downloads are Paraformer-small ~78 MB (lightweight STT), SenseVoiceSmall ~239 MB (high-accuracy STT), MeloTTS ~61 MB (lightweight Chinese + English TTS) and VITS ~116 MB (multi-voice Chinese TTS); the lightweight STT+TTS pair (Paraformer + MeloTTS) is ~139 MB. You also need a few free CPU cores and the platform binary that `sherpa-onnx-node` installs automatically (macOS arm64/x64, Linux x64/arm64, Windows x64/arm64). No Python or compiler is required. You can skip all downloads and use cloud providers, your own model directory, or a self-hosted server instead. Only macOS arm64 has been tested end to end.
@@ -117,11 +118,12 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 | Auto-send after speech | on | Send the finalized transcript automatically. When off, the transcript is inserted into the composer for editing. |
 | Read replies aloud | on | Read the active voice session's reply with TTS. When off, voice mode is dictation only. |
 | Silence cutoff | 1000 ms | Trailing silence that ends an utterance. |
-| Min speech / Max utterance | 260 ms / 30000 ms | Short noise is dropped; a very long utterance is cut at the limit. |
+| Min speech / Max utterance | 450 ms / 30000 ms | Short noise is dropped; a very long utterance is cut at the limit. |
 | Interrupt mode while busy | `steer` | `steer`: inject into the running turn; `cancel`: cancel the turn then send; `queue`: wait for the turn to end. |
 | Barge-in mode | `auto` | `auto`: speaking during playback interrupts (uses browser echo cancellation; headphones recommended); `manual`: use the **Stop speaking** button or `Esc`; `off`: ignore the microphone during playback. |
 | Spoken stop commands | on | Saying `停止朗读` / `stop reading` stops playback; `停止任务` / `停止` / `stop` / `cancel` cancels the running turn. |
-| Live captions | off | While you speak, periodically send the growing recording to STT to show partial text. Each partial is an extra billed STT request. |
+| Live captions | off | While you speak, periodically send the growing recording to STT to show partial text in the voice status bar. Each partial is an extra STT request (billed on cloud providers; extra CPU work with local models). |
+| Input sensitivity | standard | Voice-activity profile: **Low** (noise-resistant), **Standard**, or **High** (quiet rooms; soft speech triggers more easily). The recorder measures the room for ~0.5 s when voice mode starts. |
 | Wake word | empty | If set, only transcripts starting with the wake phrase are processed. This is text-prefix matching after cloud transcription, not a local wake-word engine; idle audio is still sent to your STT provider. |
 | Recognition language | `zh` | Sent as the STT `language` field when not `auto`. A provider's own language field overrides this default; providers that do not accept a language field (e.g. SiliconFlow) omit it entirely. |
 
@@ -149,6 +151,7 @@ See [provider notes](docs/PROVIDERS.md) for exact request/response shapes and ho
 - Auto barge-in relies on the browser's echo cancellation and an energy threshold. External speakers can self-trigger or fail to interrupt; use headphones or manual mode for reliable behavior.
 - `cancel` sends a cancel request and then a new queued prompt; timing depends on how fast the host settles the cancelled turn. `steer` never forcibly stops an in-flight tool call.
 - Wake-word matching happens after cloud transcription, so idle audio is uploaded to STT (and billed) while voice mode is active.
+- The built-in VAD is a calibrated energy detector. Very loud or nearby conversations can still trigger it; choose **Low** input sensitivity, use a headset, or switch barge-in to Manual in noisy environments.
 - Alibaba Cloud Model Studio (DashScope Qwen-Audio) and Volcengine Speech use their own native audio protocols; dedicated adapters for them are not included yet. Use an OpenAI-compatible gateway or another preset for now (see [provider notes](docs/PROVIDERS.md)).
 - Only the active voice session is read aloud. Other sessions, subagents and internal title/compaction streams are untouched.
 - Visual rendering in the live DSH UI was checked against the 0.4 API sources but not with an interactive browser session in this environment; see the verification notes in the repository history. Other platforms (Windows/Linux) and older DSH versions are untested.

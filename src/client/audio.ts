@@ -62,12 +62,58 @@ export function base64ToBytes(b64: string): Uint8Array {
   return out
 }
 
+export type VadSensitivity = 'low' | 'normal' | 'high'
+
+export interface VadProfile {
+  onsetFloor: number
+  onsetMul: number
+  onsetAdd: number
+  onsetConfirmMs: number
+  sustainFactor: number
+  bargeFloor: number
+  bargeMul: number
+  bargeAdd: number
+  bargeConfirmMs: number
+}
+
+// Energy thresholds must be cleared only after the signal has stayed above them for a while.
+// Low = noise-resistant, normal = default, high = quiet-room soft speech.
+export const VAD_PROFILES: Record<VadSensitivity, VadProfile> = {
+  high: { onsetFloor: 0.018, onsetMul: 2.2, onsetAdd: 0.008, onsetConfirmMs: 80, sustainFactor: 0.8, bargeFloor: 0.035, bargeMul: 2.8, bargeAdd: 0.014, bargeConfirmMs: 120 },
+  normal: { onsetFloor: 0.028, onsetMul: 2.7, onsetAdd: 0.011, onsetConfirmMs: 110, sustainFactor: 0.8, bargeFloor: 0.052, bargeMul: 3.2, bargeAdd: 0.020, bargeConfirmMs: 160 },
+  low: { onsetFloor: 0.042, onsetMul: 3.2, onsetAdd: 0.015, onsetConfirmMs: 150, sustainFactor: 0.8, bargeFloor: 0.070, bargeMul: 3.6, bargeAdd: 0.028, bargeConfirmMs: 220 },
+}
+
+export function vadProfile(sensitivity?: string): VadProfile {
+  return VAD_PROFILES[sensitivity === 'low' || sensitivity === 'high' ? sensitivity : 'normal']
+}
+
+export interface HighPassState { prevX: number; prevY: number }
+
+/** One-pole high-pass filter (~100 Hz at 16 kHz) that removes mic rumble and DC before VAD measurement. */
+export function highPass16k(input: Float32Array, state: HighPassState, r = 0.962): Float32Array {
+  const out = new Float32Array(input.length)
+  let px = state.prevX
+  let py = state.prevY
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i]
+    const y = x - px + r * py
+    out[i] = y
+    px = x
+    py = y
+  }
+  state.prevX = px
+  state.prevY = py
+  return out
+}
+
 export interface RecorderOptions {
   silenceMs: number
   minSpeechMs: number
   maxUtteranceMs: number
   bargeInMode: 'auto' | 'manual' | 'off'
   partialPreview: boolean
+  vadSensitivity?: VadSensitivity
   isPlaying: () => boolean
 }
 
@@ -77,6 +123,7 @@ export interface RecorderCallbacks {
   onPartial: (wav: Uint8Array) => void | Promise<void>
   onBargeIn: () => void
   onError: (message: string) => void
+  onCalibrating?: (calibrating: boolean) => void
   onTrackEnded?: () => void
 }
 
@@ -95,8 +142,14 @@ export class VoiceRecorder {
   private source: MediaStreamAudioSourceNode | null = null
   private proc: ScriptProcessorNode | null = null
   private silentGain: GainNode | null = null
+  private readonly profile: VadProfile
   private noiseFloor = 0.008
+  private calibrating = false
+  private calibrationSamples = 0
+  private calibrationLevels: number[] = []
+  private hpState: HighPassState = { prevX: 0, prevY: 0 }
   private state: 'idle' | 'speech' = 'idle'
+  private onsetSamples = 0
   private preRoll: Float32Array[] = []
   private preRollSamples = 0
   private speechChunks: Float32Array[] = []
@@ -105,7 +158,7 @@ export class VoiceRecorder {
   private silenceSamples = 0
   private bargeWindow: Float32Array[] = []
   private bargeWindowSamples = 0
-  private bargeStreak = 0
+  private bargeSamples = 0
   private barged = false
   private lastPartialAt = 0
   private partialInFlight = false
@@ -113,6 +166,7 @@ export class VoiceRecorder {
   constructor(opts: RecorderOptions, cb: RecorderCallbacks) {
     this.opts = opts
     this.cb = cb
+    this.profile = vadProfile(opts.vadSensitivity)
   }
 
   isActive(): boolean { return this.active }
@@ -155,7 +209,13 @@ export class VoiceRecorder {
     this.proc = proc
     this.silentGain = silentGain
     this.active = true
+    this.noiseFloor = 0.008
+    this.calibrating = true
+    this.calibrationSamples = 0
+    this.calibrationLevels = []
+    this.hpState = { prevX: 0, prevY: 0 }
     this.resetUtterance()
+    this.cb.onCalibrating?.(true)
   }
 
   /** Resume a suspended AudioContext (browsers may suspend it before the first decoded frame). */
@@ -173,11 +233,14 @@ export class VoiceRecorder {
     try { this.stream?.getTracks().forEach((t) => t.stop()) } catch { /* ignore */ }
     try { void this.ctx?.close() } catch { /* ignore */ }
     this.stream = null; this.ctx = null; this.source = null; this.proc = null; this.silentGain = null
+    this.calibrating = false
     this.cb.onCapturing(false)
+    this.cb.onCalibrating?.(false)
   }
 
   private resetUtterance(): void {
     this.state = 'idle'
+    this.onsetSamples = 0
     this.preRoll = []
     this.preRollSamples = 0
     this.speechChunks = []
@@ -186,30 +249,60 @@ export class VoiceRecorder {
     this.silenceSamples = 0
     this.bargeWindow = []
     this.bargeWindowSamples = 0
-    this.bargeStreak = 0
+    this.bargeSamples = 0
     this.barged = false
     this.lastPartialAt = 0
     this.partialInFlight = false
     this.cb.onCapturing(false)
   }
 
-  private handleFrame(frame: Float32Array): void {
-    if (!frame.length) return
+  private adaptNoiseFloor(rms: number): void {
+    const target = Math.min(rms, 0.08)
+    const alpha = target > this.noiseFloor ? 0.012 : 0.06
+    this.noiseFloor = Math.max(0.0015, Math.min(0.08, this.noiseFloor + (target - this.noiseFloor) * alpha))
+  }
+
+  private finishCalibration(): void {
+    const levels = this.calibrationLevels.slice().sort((a, b) => a - b)
+    const median = levels.length ? levels[Math.floor(levels.length / 2)] : this.noiseFloor
+    this.noiseFloor = Math.max(0.0015, Math.min(0.08, median))
+    this.calibrating = false
+    this.calibrationSamples = 0
+    this.calibrationLevels = []
+    this.onsetSamples = 0
+    this.bargeSamples = 0
+    this.cb.onCalibrating?.(false)
+  }
+
+  private handleFrame(rawFrame: Float32Array): void {
+    if (!rawFrame.length) return
+    const frame = highPass16k(rawFrame, this.hpState)
     const len = frame.length
-    const playing = this.opts.isPlaying()
     let sum = 0
     for (let i = 0; i < len; i++) sum += frame[i] * frame[i]
     const rms = Math.sqrt(sum / len)
 
+    // Start by measuring the room for ~0.5 s instead of treating ambient sound as speech.
+    if (this.calibrating) {
+      this.calibrationLevels.push(rms)
+      this.calibrationSamples += len
+      if (this.calibrationSamples >= 16000 * 0.5) this.finishCalibration()
+      return
+    }
+
+    const p = this.profile
+    const onsetThresh = Math.max(p.onsetFloor, this.noiseFloor * p.onsetMul + p.onsetAdd)
+    const playing = this.opts.isPlaying()
+
     // While the assistant is speaking, only auto barge-in consumes microphone frames.
     if (playing && !this.barged) {
-      if (this.opts.bargeInMode !== 'auto') { this.bargeStreak = 0; return }
+      if (this.opts.bargeInMode !== 'auto') { this.bargeSamples = 0; return }
       this.pushBarge(frame)
-      const bargeThresh = Math.max(0.028, this.noiseFloor * 2.8 + 0.012)
-      if (rms >= bargeThresh) this.bargeStreak += 1
-      else this.bargeStreak = 0
-      if (this.bargeStreak >= 3) {
-        // Confirmed barge-in: hand the buffered speech to the captures and notify immediately.
+      const bargeThresh = Math.max(p.bargeFloor, this.noiseFloor * p.bargeMul + p.bargeAdd)
+      if (rms >= bargeThresh) this.bargeSamples += len
+      else if (rms < bargeThresh * 0.8) this.bargeSamples = 0
+      // In between, keep the accumulated speech run (hysteresis) so a short dip does not reset it.
+      if (this.bargeSamples >= p.bargeConfirmMs * 16) {
         this.barged = true
         this.state = 'speech'
         this.speechChunks = [...this.bargeWindow]
@@ -218,7 +311,8 @@ export class VoiceRecorder {
         this.silenceSamples = 0
         this.bargeWindow = []
         this.bargeWindowSamples = 0
-        this.bargeStreak = 0
+        this.bargeSamples = 0
+        this.onsetSamples = 0
         this.lastPartialAt = Date.now()
         this.cb.onCapturing(true)
         this.cb.onBargeIn()
@@ -226,18 +320,17 @@ export class VoiceRecorder {
       return
     }
 
-    const onsetThresh = Math.max(0.014, this.noiseFloor * 2.2 + 0.008)
     if (this.state === 'idle') {
-      // Adapt the noise floor only on quiet frames so speech does not raise it.
-      if (rms < Math.max(0.02, this.noiseFloor * 2)) {
-        this.noiseFloor = Math.max(0.003, Math.min(0.03, this.noiseFloor * 0.97 + Math.min(rms, 0.05) * 0.03))
-      }
       this.pushPreRoll(frame)
-      if (rms >= onsetThresh) {
+      if (rms >= onsetThresh) this.onsetSamples += len
+      else if (rms < onsetThresh * 0.85) this.onsetSamples = 0
+      else this.onsetSamples = Math.max(0, this.onsetSamples - len * 0.5)
+      if (this.onsetSamples === 0) this.adaptNoiseFloor(rms)
+      if (this.onsetSamples >= p.onsetConfirmMs * 16) {
         this.state = 'speech'
         this.speechChunks = [...this.preRoll]
         this.speechSamples = this.preRollSamples
-        this.voicedSamples = len
+        this.voicedSamples = this.onsetSamples
         this.silenceSamples = 0
         this.preRoll = []
         this.preRollSamples = 0
@@ -250,7 +343,7 @@ export class VoiceRecorder {
     // state === 'speech'
     this.speechChunks.push(frame)
     this.speechSamples += len
-    if (rms >= onsetThresh * 0.75) {
+    if (rms >= onsetThresh * p.sustainFactor) {
       this.voicedSamples += len
       this.silenceSamples = 0
     } else {

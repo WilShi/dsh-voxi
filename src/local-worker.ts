@@ -2,7 +2,7 @@
 import sherpa from 'sherpa-onnx-node'
 
 interface InitMessage { id: number; type: 'init'; engine: 'sensevoice' | 'paraformer' | 'vits'; paths: Record<string, string> }
-interface TranscribeMessage { id: number; type: 'transcribe'; audio: Uint8Array | Buffer }
+interface TranscribeMessage { id: number; type: 'transcribe'; audioBase64?: string; audio?: Uint8Array | Buffer }
 interface SynthesizeMessage { id: number; type: 'synthesize'; text: string; sid: number; speed: number }
 interface ShutdownMessage { id: number; type: 'shutdown' }
 type WorkerMessage = InitMessage | TranscribeMessage | SynthesizeMessage | ShutdownMessage
@@ -127,7 +127,9 @@ async function handle(msg: WorkerMessage): Promise<void> {
     }
     if (msg.type === 'transcribe') {
       if (!recognizer) throw new Error('本地识别引擎尚未初始化')
-      const { samples, sampleRate } = decodeWav(msg.audio)
+      const raw = typeof msg.audioBase64 === 'string' ? Buffer.from(msg.audioBase64, 'base64') : msg.audio
+      if (!raw) throw new Error('缺少音频数据')
+      const { samples, sampleRate } = decodeWav(raw)
       const stream = recognizer.createStream()
       try {
         stream.acceptWaveform({ samples, sampleRate })
@@ -144,14 +146,14 @@ async function handle(msg: WorkerMessage): Promise<void> {
       const text = cleanSpeechText(msg.text)
       if (!text) {
         const silence = new Float32Array(Math.round(24000 * 0.2))
-        reply(msg.id, { ok: true, wav: new Uint8Array(encodeWav(silence, 24000)) })
+        reply(msg.id, { ok: true, wavBase64: encodeWav(silence, 24000).toString('base64') })
         return
       }
       const sid = Number.isFinite(msg.sid) ? Math.max(0, Math.trunc(msg.sid)) : 0
       const speed = Number.isFinite(msg.speed) ? Math.min(2, Math.max(0.5, msg.speed)) : 1
       const audio = tts.generate({ text, generationConfig: new GenerationConfig({ sid, speed, silenceScale: 0.2 }) })
       const wav = encodeWav(audio.samples as Float32Array, Number(audio.sampleRate) || 24000)
-      reply(msg.id, { ok: true, wav: new Uint8Array(wav) })
+      reply(msg.id, { ok: true, wavBase64: wav.toString('base64') })
       return
     }
     if (msg.type === 'shutdown') {

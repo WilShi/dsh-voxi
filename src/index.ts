@@ -171,6 +171,7 @@ export function apply(ctx: HostContext): void {
   }
 
   const localSpeech = new LocalSpeech({ broadcast })
+  ctx.effect(() => () => { localSpeech.dispose() }, 'voxi local speech')
 
   const persist = (next: Settings): void => {
     saveSettings(next, settingsFilePath())

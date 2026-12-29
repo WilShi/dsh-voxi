@@ -88,3 +88,12 @@ test('settingsFilePath prefers voxi storage and reuses legacy cloud-voice settin
     assert.equal(settingsFilePath(dir), primaryPath)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+test('behavior defaults to a noise-resistant VAD profile and validates sensitivity', () => {
+  const s = defaultSettings()
+  assert.equal(s.behavior.minSpeechMs, 450)
+  assert.equal(s.behavior.vadSensitivity, 'normal')
+  assert.equal(mergeSettings(s, { behavior: { vadSensitivity: 'low' } }).behavior.vadSensitivity, 'low')
+  assert.equal(mergeSettings(s, { behavior: { vadSensitivity: 'high' } }).behavior.vadSensitivity, 'high')
+  assert.throws(() => mergeSettings(s, { behavior: { vadSensitivity: 'extreme' } }), SettingsError)
+})

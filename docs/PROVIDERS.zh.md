@@ -96,7 +96,7 @@
 
 在同类子进程中运行 VITS `sherpa-onnx-vits-zh-ll`。模型文件（`model.onnx`、`lexicon.txt`、`tokens.txt`、`G_multisperaker_latest.json`、`date.fst`、`phone.fst`、`number.fst`）固定到 `csukuangfj/sherpa-onnx-vits-zh-ll` 的修订版本，下载后校验 SHA-256，缓存在 `$DSH_HOME/voxi/models/vits/`。TTS 的 `voice` 字段接受说话人编号（`0`–`4`）、英文名（`suyingxue`、`gunian`、`fushiyu`、`bingjiao`、`bazong`）或中文名（`素映雪`、`顾念`、`傅斯遇`、`冰娇`、`霸总`）；`speed` 限制在 0.5–2.0。合成返回 24 kHz 16-bit 单声道 WAV，和其他 TTS 音频一样流式发给浏览器。准备模型：`POST /voxi/models/prepare`（`{ "engine": "vits" }`）。
 
-环境变量：`DSH_VOXI_MODELS` 可修改模型根目录；`DSH_VOXI_MODEL_MIRROR` 可设置逗号分隔的下载源（默认先探测 `huggingface.co`，再探测 `hf-mirror.com`）。未设置新变量时仍兼容旧的 `DSH_CLOUD_VOICE_MODELS` / `DSH_CLOUD_VOICE_MODEL_MIRROR`。子进程崩溃、请求超时或被取消时会被结束，并在下一次请求时重新拉起。
+环境变量：`DSH_VOXI_MODELS` 可修改模型根目录；`DSH_VOXI_MODEL_MIRROR` 可设置逗号分隔的下载源（默认先探测 `huggingface.co`，再探测 `hf-mirror.com`）。未设置新变量时仍兼容旧的 `DSH_CLOUD_VOICE_MODELS` / `DSH_CLOUD_VOICE_MODEL_MIRROR`。当 DSH 桌面端自带的 Electron 运行时无法执行本地 TTS 时，可用 `DSH_VOXI_NODE` 指向普通的 Node.js 22+ 可执行文件（插件会优先自动探测系统的 `node`）。子进程崩溃、请求超时或被取消时会被结束，并在下一次请求时重新拉起。
 
 **使用自定义模型文件（`modelDir`）**：本地 STT 协议与两个本地 TTS 协议（`local-vits`、`local-melo`）都支持可选的 `modelDir`（设置卡片中的 **自定义模型目录**）。填写后插件直接使用该目录，不会下载或校验自己的模型副本。STT 目录需要对应 SenseVoice / Paraformer 格式的 `model.int8.onnx`（或 `model.onnx`）与 `tokens.txt`；MeloTTS / VITS 目录需要 `model.onnx`（或 `model.int8.onnx`）、`lexicon.txt`、`tokens.txt`，可选 `date.fst`、`phone.fst`、`number.fst`。缺少必需文件时会在启动子进程前返回 `invalid_model_dir`。
 

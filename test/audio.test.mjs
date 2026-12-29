@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { TtsPlayer, encodeWav, resampleLinear, bytesToBase64, base64ToBytes, concatFloat } from '../src/client/audio.ts'
+import { TtsPlayer, encodeWav, resampleLinear, bytesToBase64, base64ToBytes, concatFloat, highPass16k, vadProfile } from '../src/client/audio.ts'
 
 test('encodeWav writes a valid 16-bit mono WAV header', () => {
   const samples = new Float32Array([0, 0.5, -0.5, 1])
@@ -76,4 +76,26 @@ test('TtsPlayer plays queued clips in order and clears the playing gate', async 
   } finally {
     delete globalThis.window
   }
+})
+
+test('VAD sensitivity profiles grow stricter from high to low', () => {
+  const low = vadProfile('low')
+  const normal = vadProfile('normal')
+  const high = vadProfile('high')
+  assert.ok(low.onsetFloor > normal.onsetFloor && normal.onsetFloor > high.onsetFloor)
+  assert.ok(low.onsetConfirmMs > normal.onsetConfirmMs && normal.onsetConfirmMs > high.onsetConfirmMs)
+  assert.ok(low.bargeFloor > normal.bargeFloor && normal.bargeFloor > high.bargeFloor)
+  assert.deepEqual(vadProfile('unknown'), normal)
+})
+
+test('highPass16k removes DC and attenuates rumble but preserves speech-band tones', () => {
+  const n = 1600
+  const dc = highPass16k(new Float32Array(n).fill(0.25), { prevX: 0, prevY: 0 })
+  const dcTail = Math.sqrt(dc.slice(n / 2).reduce((s, v) => s + v * v, 0) / (n / 2))
+  assert.ok(dcTail < 0.005, 'DC settles near zero')
+  const tone = (freq) => Float32Array.from({ length: n }, (_, i) => Math.sin((2 * Math.PI * freq * i) / 16000))
+  const rmsTail = (arr) => Math.sqrt(arr.slice(400).reduce((s, v) => s + v * v, 0) / (arr.length - 400))
+  const out30 = rmsTail(highPass16k(tone(30), { prevX: 0, prevY: 0 }))
+  const out1k = rmsTail(highPass16k(tone(1000), { prevX: 0, prevY: 0 }))
+  assert.ok(out1k > out30 * 3, '30 Hz rumble is strongly attenuated relative to 1 kHz speech content')
 })

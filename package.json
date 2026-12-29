@@ -1,6 +1,6 @@
 {
   "name": "dsh-voxi",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Voxi — hands-free voice chat for DeepSeek Harness with cloud or local STT/TTS: cloud providers, optional offline Paraformer/SenseVoice & MeloTTS/VITS, custom models, auto-send and barge-in.",
   "license": "MIT",
   "author": {

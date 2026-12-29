@@ -1,15 +1,84 @@
 // Local speech engines: model download/verification and forked sherpa-onnx worker clients.
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { mkdir, open } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { fork, type ChildProcess } from 'node:child_process'
+import { execFileSync, fork, type ChildProcess } from 'node:child_process'
 import { ProviderRequestError } from './providers.ts'
 
 export type LocalEngineId = 'sensevoice' | 'paraformer' | 'vits' | 'melo'
 export type LocalModelPhase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'error'
+
+interface WorkerRuntime { execPath: string; source: 'node' | 'system-node' | 'electron-fallback'; version?: string }
+let cachedWorkerRuntime: WorkerRuntime | null = null
+
+function probeNodeRuntime(candidate: string): string | null {
+  if (!existsSync(candidate)) return null
+  try {
+    const out = execFileSync(candidate, ['-p', 'JSON.stringify({ node: process.versions.node, electron: process.versions.electron || null })'], {
+      encoding: 'utf8', timeout: 2500, stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+    }).trim()
+    const info = JSON.parse(out) as { node?: unknown; electron?: unknown }
+    if (info.electron || typeof info.node !== 'string') return null
+    const major = Number(info.node.split('.')[0])
+    return Number.isFinite(major) && major >= 22 ? info.node : null
+  } catch { return null }
+}
+
+// DSH Desktop embeds Electron's Node runtime, whose Node 24 build currently rejects the native
+// sherpa-onnx TTS result ("External buffers are not allowed"). Use a plain system Node 22+
+// executable for the worker when available; plain Node hosts keep using their own executable.
+function resolveWorkerRuntime(): WorkerRuntime {
+  if (cachedWorkerRuntime) return cachedWorkerRuntime
+  if (!process.versions.electron) {
+    cachedWorkerRuntime = { execPath: process.execPath, source: 'node', version: process.versions.node }
+    return cachedWorkerRuntime
+  }
+  const candidates: string[] = []
+  if (process.env.DSH_VOXI_NODE) candidates.push(process.env.DSH_VOXI_NODE)
+  const nodeNames = process.platform === 'win32' ? ['node.exe'] : ['node']
+  for (const dir of (process.env.PATH || '').split(delimiter)) {
+    if (!dir) continue
+    for (const name of nodeNames) candidates.push(join(dir, name))
+  }
+  if (process.platform === 'win32') {
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Programs') : undefined]) {
+      if (base) candidates.push(join(base, 'nodejs', 'node.exe'))
+    }
+    if (process.env.NVM_SYMLINK) candidates.push(join(process.env.NVM_SYMLINK, 'node.exe'))
+  } else {
+    candidates.push('/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node')
+    const home = homedir()
+    candidates.push(join(home, '.local/bin/node'), join(home, '.volta/bin/node'), join(home, '.asdf/shims/node'), join(home, '.fnm/aliases/default/bin/node'))
+    const nvmRoot = join(home, '.nvm/versions/node')
+    try {
+      const versions = readdirSync(nvmRoot).filter((v) => /^v\d+\./.test(v)).sort((a, b) => {
+        const pa = a.slice(1).split('.').map(Number)
+        const pb = b.slice(1).split('.').map(Number)
+        const pref = (v: number[]): number => v[0] === 22 ? 0 : v[0] > 22 ? 1 : 2
+        return pref(pa) - pref(pb) || pb[0] - pa[0] || (pb[1] || 0) - (pa[1] || 0) || (pb[2] || 0) - (pa[2] || 0)
+      })
+      for (const v of versions) candidates.push(join(nvmRoot, v, 'bin', 'node'))
+    } catch { /* ignore */ }
+    const fnmRoot = join(home, '.local/share/fnm/node-versions')
+    try { for (const v of readdirSync(fnmRoot)) candidates.push(join(fnmRoot, v, 'installation/bin/node')) } catch { /* ignore */ }
+  }
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue
+    seen.add(candidate)
+    const version = probeNodeRuntime(candidate)
+    if (version) {
+      cachedWorkerRuntime = { execPath: candidate, source: 'system-node', version }
+      return cachedWorkerRuntime
+    }
+  }
+  cachedWorkerRuntime = { execPath: process.execPath, source: 'electron-fallback', version: process.versions.node }
+  return cachedWorkerRuntime
+}
 
 export interface LocalModelFileSpec { name: string; size: number; sha256?: string }
 export interface LocalModelSpec {
@@ -143,6 +212,8 @@ export interface LocalModelStatus {
 export interface LocalSpeechOptions {
   modelRoot?: string
   workerPath?: string
+  /** Explicit Node executable for local worker processes (plain Node 22+ is required for local TTS on Electron). */
+  workerExecPath?: string
   mirrors?: string[]
   broadcast?: (event: string, payload: unknown) => void
   fetchImpl?: typeof fetch
@@ -162,11 +233,13 @@ class EngineWorker {
   private readonly engine: LocalEngineId
   private readonly workerScript: string
   private readonly paths: Record<string, string>
+  private readonly runtimeExecPath: string
 
-  constructor(engine: LocalEngineId, workerScript: string, paths: Record<string, string>) {
+  constructor(engine: LocalEngineId, workerScript: string, paths: Record<string, string>, runtimeExecPath: string = process.execPath) {
     this.engine = engine
     this.workerScript = workerScript
     this.paths = paths
+    this.runtimeExecPath = runtimeExecPath
   }
 
   private failAll(error: Error): void {
@@ -179,7 +252,8 @@ class EngineWorker {
     this.ready = new Promise<void>((resolve, reject) => {
       let child: ChildProcess
       try {
-        child = fork(this.workerScript, [], { serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+        // JSON IPC + base64 audio keeps communication compatible between Electron's Node and a system Node worker.
+        child = fork(this.workerScript, [], { serialization: 'json', stdio: ['ignore', 'ignore', 'ignore', 'ipc'], execPath: this.runtimeExecPath })
       } catch (e) {
         this.ready = null
         reject(e as Error)
@@ -269,6 +343,7 @@ class EngineWorker {
 export class LocalSpeech {
   readonly root: string
   private readonly workerScript: string
+  private readonly workerExecPath: string
   private readonly broadcast?: (event: string, payload: unknown) => void
   private readonly fetchImpl: typeof fetch
   private readonly configuredMirrors?: string[]
@@ -280,6 +355,7 @@ export class LocalSpeech {
   constructor(opts: LocalSpeechOptions = {}) {
     this.root = opts.modelRoot || localModelsRoot()
     this.workerScript = opts.workerPath || join(dirname(fileURLToPath(import.meta.url)), 'local-worker.cjs')
+    this.workerExecPath = opts.workerExecPath || resolveWorkerRuntime().execPath
     this.broadcast = opts.broadcast
     this.fetchImpl = opts.fetchImpl || fetch
     this.configuredMirrors = opts.mirrors
@@ -502,7 +578,7 @@ export class LocalSpeech {
     const key = `${id}:${dir}`
     const existing = this.workers.get(key)
     if (existing) return existing
-    const worker = new EngineWorker(id === 'melo' ? 'vits' : id, this.workerScript, this.enginePaths(id, dir))
+    const worker = new EngineWorker(id === 'melo' ? 'vits' : id, this.workerScript, this.enginePaths(id, dir), this.workerExecPath)
     this.workers.set(key, worker)
     return worker
   }
@@ -511,7 +587,7 @@ export class LocalSpeech {
   async transcribe(audio: Buffer, opts: { engine?: 'sensevoice' | 'paraformer'; modelDir?: string; signal?: AbortSignal } = {}): Promise<string> {
     const engine = opts.engine || 'sensevoice'
     const dir = this.assertReady(engine, opts.modelDir)
-    const result = await this.workerFor(engine, dir).request({ type: 'transcribe', audio }, 180000, opts.signal)
+    const result = await this.workerFor(engine, dir).request({ type: 'transcribe', audioBase64: audio.toString('base64') }, 180000, opts.signal)
     return String(result?.text || '').trim()
   }
 
@@ -521,8 +597,17 @@ export class LocalSpeech {
     const dir = this.assertReady(engine, opts.modelDir)
     const sid = engine === 'melo' ? 0 : vitsSpeakerSid(opts.voice)
     const speed = Math.min(2, Math.max(0.5, Number(opts.speed ?? 1) || 1))
-    const result = await this.workerFor(engine, dir).request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
-    const audio = Buffer.from(result?.wav as Uint8Array)
+    let result: any
+    try {
+      result = await this.workerFor(engine, dir).request({ type: 'synthesize', text, sid, speed }, 180000, opts.signal)
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      if (/external buffers are not allowed/i.test(message) && process.versions.electron && this.workerExecPath === process.execPath) {
+        throw new ProviderRequestError('本地朗读引擎与当前 DSH 桌面端内置运行时（Electron）不兼容。请安装 Node.js 22+ 并确保终端中 `node -v` 可用，或设置环境变量 DSH_VOXI_NODE 指向 node 可执行文件，然后重启 DSH。', undefined, 'tts_runtime_incompatible')
+      }
+      throw e
+    }
+    const audio = Buffer.from(String(result?.wavBase64 || ''), 'base64')
     if (!audio.length) throw new ProviderRequestError('本地语音合成返回了空音频', undefined, 'empty_result')
     return { audio, mime: 'audio/wav' }
   }

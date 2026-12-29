@@ -55,6 +55,7 @@ export interface ProviderConfig {
 export type InterruptMode = 'steer' | 'cancel' | 'queue'
 export type BargeInMode = 'auto' | 'manual' | 'off'
 export type ReadAloudMode = 'voice' | 'off'
+export type VadSensitivity = 'low' | 'normal' | 'high'
 export type InteractionMode = 'continuous'
 
 export interface Behavior {
@@ -64,6 +65,7 @@ export interface Behavior {
   minSpeechMs: number
   maxUtteranceMs: number
   partialPreview: boolean
+  vadSensitivity: VadSensitivity
   interruptMode: InterruptMode
   bargeInMode: BargeInMode
   readAloud: ReadAloudMode
@@ -97,9 +99,10 @@ export function defaultBehavior(): Behavior {
     mode: 'continuous',
     autoSend: true,
     silenceMs: 1000,
-    minSpeechMs: 260,
+    minSpeechMs: 450,
     maxUtteranceMs: 30000,
     partialPreview: false,
+    vadSensitivity: 'normal',
     interruptMode: 'steer',
     bargeInMode: 'auto',
     readAloud: 'voice',
@@ -313,6 +316,7 @@ function parseBehavior(current: Behavior, patch: unknown): Behavior {
   intRange('silenceMs', 300, 5000)
   intRange('minSpeechMs', 80, 2000)
   intRange('maxUtteranceMs', 5000, 120000)
+  if ('vadSensitivity' in patch) next.vadSensitivity = oneOf(patch.vadSensitivity, ['low', 'normal', 'high'] as const, 'behavior.vadSensitivity')
   if ('interruptMode' in patch) next.interruptMode = oneOf(patch.interruptMode, ['steer', 'cancel', 'queue'] as const, 'behavior.interruptMode')
   if ('bargeInMode' in patch) next.bargeInMode = oneOf(patch.bargeInMode, ['auto', 'manual', 'off'] as const, 'behavior.bargeInMode')
   if ('readAloud' in patch) next.readAloud = oneOf(patch.readAloud, ['voice', 'off'] as const, 'behavior.readAloud')
